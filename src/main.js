@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, Menu, ipcMain, shell, session, nativeTheme } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, ipcMain, shell, session, nativeTheme, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn, execFile } = require('child_process');
@@ -23,7 +23,9 @@ const prefs = (extra = {}) => ({ preload: path.join(__dirname, 'preload.js'), co
 
 function layout() {
   if (!win) return;
-  const [w, h] = win.getContentSize();
+  // Se mide la zona real de contenido (en Windows cambia al ocultarse la barra de menú) y no el tamaño anterior.
+  const cb = win.contentView.getBounds();
+  const w = cb.width || win.getContentSize()[0], h = cb.height || win.getContentSize()[1];
   homeView.setBounds({ x: 0, y: 0, width: w, height: h });
   if (siteView) {
     const full = win.isFullScreen();
@@ -32,12 +34,15 @@ function layout() {
     siteView.setBounds({ x: 0, y: full ? 0 : BAR, width: w, height: full ? h : h - BAR });
   }
 }
+// Windows termina de cambiar el tamaño un instante después del aviso: se vuelve a acomodar para no dejar franjas.
+function relayout() { layout(); [50, 160, 400, 900].forEach(ms => setTimeout(() => { if (win) layout(); }, ms)); }
+function fullscreenColor() { if (win) win.setBackgroundColor(win.isFullScreen() ? '#000000' : '#edf3fc'); }
 
 function createWindow() {
   loadCfg();
   const b = cfg.bounds || { width: 1180, height: 780 };
   win = new BrowserWindow({
-    ...b, minWidth: 360, minHeight: 480, title: 'Portal', backgroundColor: '#edf3fc',
+    ...b, minWidth: 360, minHeight: 480, title: 'Portal', backgroundColor: '#edf3fc', autoHideMenuBar: true,
     icon: path.join(__dirname, '..', 'build', 'icon.png')
   });
   if (cfg.max) win.maximize();
@@ -48,7 +53,8 @@ function createWindow() {
   barView = new WebContentsView({ webPreferences: prefs() });
   barView.webContents.loadFile(path.join(__dirname, 'bar.html'));
   win.on('resize', layout);
-  win.on('enter-full-screen', layout); win.on('leave-full-screen', layout);
+  ['enter-full-screen', 'leave-full-screen', 'maximize', 'unmaximize', 'restore', 'resized'].forEach(ev => win.on(ev, () => { fullscreenColor(); relayout(); }));
+  if (process.platform === 'win32') win.setMenuBarVisibility(false);
   win.on('close', () => { cfg.max = win.isMaximized(); if (!win.isMaximized() && !win.isFullScreen()) cfg.bounds = win.getBounds(); saveCfg(); });
   win.on('closed', () => { win = null; homeView = barView = siteView = null; });
   layout();
@@ -68,7 +74,7 @@ function openSite(url, name) {
   // Ninguna página parte antes de tener el bloqueo listo.
   if (!blockReady) { pendingOpen = [url, name]; return; }
   closeSite(false);
-  siteUrl = url; blockedCount = 0; landing = true;
+  siteUrl = url; blockedCount = 0; landing = true; seen.clear();
   clearTimeout(landTimer); landTimer = setTimeout(() => { landing = false; }, 12000);
   siteName = name || '';
   siteView = new WebContentsView({ webPreferences: { partition: SITES, contextIsolation: true, sandbox: true, nodeIntegration: false } });
@@ -111,6 +117,14 @@ let blockReady = false, lastNote = null, landing = false, blockedCount = 0, land
 // ¿Está el bloqueo activo para el sitio abierto? Se puede apagar para un sitio solo (escudo de la barra).
 const siteKey = () => B.site(B.host(siteUrl));
 const shieldOn = () => cfg.adblock !== false && !(cfg.off || []).includes(siteKey());
+const seen = new Map();   // host -> { n, blocked, types } de este sitio
+function note3(d, blocked) {
+  try {
+    const h = B.host(d.url); if (!h) return;
+    let e = seen.get(h); if (!e) { e = { n: 0, blocked: 0, types: new Set() }; seen.set(h, e); }
+    e.n++; if (blocked) e.blocked++; e.types.add(d.resourceType);
+  } catch {}
+}
 const countBlock = () => { blockedCount++; if (Date.now() - barTick > 700) { barTick = Date.now(); sendBar(); } };
 const allowSet = () => new Set(cfg.allow || []);
 function note(text, u) {
@@ -168,19 +182,62 @@ ipcMain.on('bar', (_e, a) => {
   else if (a === 'reload' && w) w.reload();
   else if (a === 'full' && win) win.setFullScreen(!win.isFullScreen());
   else if (a === 'cast') castPanel();
-  else if (a === 'shield' && siteUrl) {
-    const k = siteKey(), off = new Set(cfg.off || []);
-    if (off.has(k)) off.delete(k); else off.add(k);
-    cfg.off = [...off]; saveCfg(); blockedCount = 0;
-    if (w) w.reloadIgnoringCache();
-    sendBar();
-  }
+  else if (a === 'shield' && siteUrl) shieldMenu();
   else if (a === 'allow' && w && lastNote && /^https?:/.test(lastNote.url)) {
     const h = B.site(lastNote.host); cfg.allow = [...new Set([...(cfg.allow || []), h])]; saveCfg();
     const u = lastNote.url; lastNote = null; barView.webContents.send('bar-note', null); w.loadURL(u);
   }
 });
 ipcMain.on('guard-script', e => { e.returnValue = !shieldOn() ? '' : B.guardScript(cfg.allow || []); });
+function toggleShield() {
+  const k = siteKey(), off = new Set(cfg.off || []);
+  if (off.has(k)) off.delete(k); else off.add(k);
+  cfg.off = [...off]; saveCfg(); blockedCount = 0;
+  if (siteView) siteView.webContents.reloadIgnoringCache();
+  sendBar();
+}
+function shieldMenu() {
+  const on = shieldOn();
+  Menu.buildFromTemplate([
+    { label: on ? `Bloqueo activo en ${siteKey()} (${blockedCount} bloqueados)` : `Bloqueo apagado en ${siteKey()}`, enabled: false },
+    { label: on ? 'Apagar el bloqueo en este sitio' : 'Encender el bloqueo en este sitio', click: toggleShield },
+    { type: 'separator' },
+    { label: 'Copiar informe de este sitio (para revisar la publicidad)', click: copyReport }
+  ]).popup({ window: win });
+}
+// Informe que se copia al portapapeles: qué se bloqueó, qué terceros cargaron y qué cajas grandes o con pinta de anuncio siguen visibles.
+async function copyReport() {
+  if (!siteView) return;
+  const wc = siteView.webContents;
+  let page = {};
+  try {
+    page = await wc.executeJavaScript(`(function(){
+      var out={frames:[],fixed:[],adlike:[]};
+      document.querySelectorAll('iframe').forEach(function(f){var r=f.getBoundingClientRect();out.frames.push((f.src||'(sin src)').slice(0,140)+' '+Math.round(r.width)+'x'+Math.round(r.height))});
+      var all=document.body?document.body.querySelectorAll('*'):[];
+      for(var i=0;i<all.length&&i<4000;i++){var e=all[i],c=getComputedStyle(e),r=e.getBoundingClientRect();
+        if(c.display==='none'||c.visibility==='hidden'||r.width<40||r.height<20)continue;
+        var tag=e.tagName.toLowerCase()+(e.id?'#'+e.id:'')+(typeof e.className==='string'&&e.className?'.'+e.className.trim().split(' ').slice(0,3).join('.'):'');
+        var size=Math.round(r.width)+'x'+Math.round(r.height)+' @'+Math.round(r.left)+','+Math.round(r.top);
+        if((c.position==='fixed'||c.position==='sticky')&&r.width*r.height>20000&&out.fixed.length<20)out.fixed.push(tag+' '+size+' z='+c.zIndex);
+        if(/(^|[-_ #.])(ad|ads|advert|advertisement|sponsor|sponsored|banner|promo|popup|popunder)([-_ #.0-9]|$)/i.test(tag)&&out.adlike.length<25)out.adlike.push(tag+' '+size);}
+      return out})()`);
+  } catch (e) { page = { error: String(e.message || e) }; }
+  const list = (m, only) => [...m.entries()].filter(([, v]) => only === 'b' ? v.blocked : v.n > v.blocked).sort((a, b) => b[1].n - a[1].n).slice(0, 40)
+    .map(([h, v]) => `  ${h}  x${v.n}${only === 'b' ? '' : '  [' + [...v.types].join(',') + ']'}`).join('\n') || '  (ninguno)';
+  const site = siteKey();
+  const lines = [
+    `INFORME PORTAL ESCRITORIO ${app.getVersion()} (${process.platform})`,
+    `Página: ${wc.getURL()}`, `Sitio: ${site}   Bloqueo: ${shieldOn() ? 'activo' : 'apagado'}   Bloqueados: ${blockedCount}`,
+    '', 'BLOQUEADOS (dominios):', list(seen, 'b'),
+    '', 'CARGARON (terceros y propios, no bloqueados):', list(new Map([...seen].filter(([h]) => B.site(h) !== site)), 'l'),
+    '', 'MARCOS (iframes) EN LA PÁGINA:', ...(page.frames || []).map(x => '  ' + x),
+    '', 'CAPAS FIJAS GRANDES:', ...(page.fixed || []).map(x => '  ' + x),
+    '', 'ELEMENTOS VISIBLES CON PINTA DE ANUNCIO:', ...(page.adlike || []).map(x => '  ' + x)
+  ];
+  clipboard.writeText(lines.join('\n'));
+  note('Informe copiado: pégalo en el chat', '');
+}
 ipcMain.handle('app-version', () => app.getVersion());
 ipcMain.handle('get-adblock', () => cfg.adblock !== false);
 ipcMain.handle('set-adblock', (_e, on) => { cfg.adblock = !!on; saveCfg(); applyBlock(); return cfg.adblock; });
@@ -191,10 +248,10 @@ ipcMain.on('bar-ready', () => { if (palette) barView.webContents.send('palette',
 
 let ghostOn = false;
 function ours(d, cb) {
-  if (cfg.adblock === false || !shieldOn()) return cb({});
-  if (siteUrl && !(d.resourceType === 'mainFrame' && B.allowNavigation(d.url, siteUrl, siteUrl, allowSet())) && B.isAd(d.url, siteUrl, allowSet())) { countBlock(); return cb({ cancel: true }); }
-  if (blocker) return blocker.onBeforeRequest(d, r => { if (r && (r.cancel || r.redirectURL)) countBlock(); cb(r); });
-  cb({});
+  if (cfg.adblock === false || !shieldOn()) { note3(d, false); return cb({}); }
+  if (siteUrl && !(d.resourceType === 'mainFrame' && B.allowNavigation(d.url, siteUrl, siteUrl, allowSet())) && B.isAd(d.url, siteUrl, allowSet())) { note3(d, true); countBlock(); return cb({ cancel: true }); }
+  if (blocker) return blocker.onBeforeRequest(d, r => { const b = !!(r && (r.cancel || r.redirectURL)); note3(d, b); if (b) countBlock(); cb(r); });
+  note3(d, false); cb({});
 }
 function applyBlock() {
   const ses = session.fromPartition(SITES);
@@ -268,13 +325,14 @@ async function macCheck() {
   finally { macBusy = false; }
 }
 
-function installUpdate() {
-  if (process.platform === 'win32' && winUpdater) { winUpdater.quitAndInstall(false, true); return; }
-  if (process.platform !== 'darwin' || !macReady) return;
+let macSwapped = false;
+// Cambia la app por la nueva en el mismo lugar cuando Portal se cierra, y borra todo lo temporal. Sin instalador, sin ventanas.
+function macSwap(relaunch) {
+  if (macSwapped || process.platform !== 'darwin' || !macReady) return false;
   const target = path.resolve(process.execPath, '..', '..', '..');
-  if (/AppTranslocation|^\/Volumes\//.test(target)) { tell({ text: 'Mueve Portal a la carpeta Aplicaciones y ábrelo desde ahí para que se actualice solo.' }); return; }
-  try { fs.accessSync(path.dirname(target), fs.constants.W_OK); } catch { tell({ text: 'No puedo escribir en ' + path.dirname(target) + '. Mueve Portal a Aplicaciones.' }); return; }
-  const sh = path.join(path.dirname(macReady.fresh), 'update.sh');
+  if (/AppTranslocation|^\/Volumes\//.test(target)) { tell({ text: 'Mueve Portal a la carpeta Aplicaciones y ábrelo desde ahí para que se actualice solo.' }); return false; }
+  try { fs.accessSync(path.dirname(target), fs.constants.W_OK); } catch { tell({ text: 'No puedo escribir en ' + path.dirname(target) + '. Mueve Portal a Aplicaciones.' }); return false; }
+  const dir = path.dirname(macReady.fresh), sh = path.join(dir, 'update.sh');
   fs.writeFileSync(sh, `#!/bin/sh
 while kill -0 ${process.pid} 2>/dev/null; do sleep 0.4; done
 rm -rf "${target}.old"
@@ -282,10 +340,26 @@ if mv "${target}" "${target}.old"; then
   if mv "${macReady.fresh}" "${target}"; then rm -rf "${target}.old"; else mv "${target}.old" "${target}"; fi
 fi
 xattr -cr "${target}" 2>/dev/null
-open "${target}"
+rm -rf "${dir}"
+${relaunch ? `open "${target}"` : ''}
 `, { mode: 0o755 });
+  macSwapped = true;
   spawn('/bin/sh', [sh], { detached: true, stdio: 'ignore' }).unref();
-  app.quit();
+  return true;
+}
+function installUpdate() {
+  if (process.platform === 'win32' && winUpdater) { winUpdater.quitAndInstall(true, true); return; }  // en silencio y vuelve a abrir Portal: sin asistente de instalación
+  if (macSwap(true)) app.quit();
+}
+// Si hay una actualización descargada, se aplica sola al cerrar Portal (sin preguntar ni abrir nada).
+app.on('before-quit', () => { if (process.platform === 'darwin' && macReady) macSwap(false); });
+// Limpieza de restos de actualizaciones anteriores.
+function cleanLeftovers() {
+  try {
+    const tmp = app.getPath('temp');
+    for (const n of fs.readdirSync(tmp)) if (n.startsWith('portal-up-') && !(macReady && macReady.fresh.startsWith(path.join(tmp, n)))) fs.rmSync(path.join(tmp, n), { recursive: true, force: true });
+    if (process.platform === 'darwin') { const t = path.resolve(process.execPath, '..', '..', '..') + '.old'; if (fs.existsSync(t)) fs.rmSync(t, { recursive: true, force: true }); }
+  } catch {}
 }
 
 // ---- arranque ----
@@ -309,9 +383,11 @@ app.whenReady().then(async () => {
     applyBlock();
     console.log('Bloqueador activo');
   } catch (e) { console.error('Reglas extra no disponibles (queda la lista de dominios):', e.message); }
+  cleanLeftovers();
   setTimeout(() => checkUpdate(false), 6000);
   setInterval(() => checkUpdate(false), 4 * 3600 * 1000);
   app.on('activate', () => { if (!win) createWindow(); });
 });
 app.on('window-all-closed', () => app.quit());
+if (process.env.PORTAL_TEST) global.__portalReport = () => copyReport();
 if (process.env.PORTAL_TEST) global.__portal = { get win() { return win; }, get home() { return homeView; }, get bar() { return barView; }, get site() { return siteView; }, openSite, closeSite };

@@ -56,8 +56,20 @@ function allowNavigation(url, start, current, allowed) {
   return !!(allowed && inSet(allowed, h));
 }
 
+// Cuadros de publicidad que se esconden (los mismos del celular, más algunos de pantallas grandes).
+const COSMETIC = 'ins.adsbygoogle,.adsbygoogle,[id^=google_ads],[id^=div-gpt-ad],'
+  + 'iframe[src*=doubleclick],iframe[src*=googlesyndication],iframe[src*=adsterra],iframe[src*=exoclick],'
+  + 'iframe[src*=popads],iframe[src*=propeller],.adsbox,.ad-banner,.ad-container,.ad-slot,.ad-wrapper,'
+  + '.advertisement,.advert,.sponsored-ad,#ad-banner,[data-ad-slot],[data-ad-client],[data-google-query-id],'
+  + 'amp-ad,amp-sticky-ad,[id^=taboola],[class*=taboola],[id^=outbrain],.OUTBRAIN,[class*=popunder],'
+  + '[id*=pop-under],[class*=sticky-ad],'
+  + '#adbanner,#AdBanner,.banner-ads,.ads-container,.ad-leaderboard,.ad-unit,.ad_unit,.ad-box,.adbox,'
+  + 'iframe[src*=adnxs],iframe[src*=adsco],iframe[src*=juicyads],iframe[src*=clickadu],iframe[src*=hilltopads]';
+const cosmeticJs = '(function(){if(document.getElementById("webtv-css"))return;var s=document.createElement("style");s.id="webtv-css";'
+  + 's.textContent=' + JSON.stringify(COSMETIC + '{display:none!important}') + ';document.documentElement.appendChild(s)})();';
+
 function guardScript(allowedList) {
-  return GUARD + '(' + JSON.stringify([...LOGIN, ...(allowedList || [])]) + ');';
+  return GUARD + '(' + JSON.stringify([...LOGIN, ...(allowedList || [])]) + ');' + cosmeticJs;
 }
 
 module.exports = { loadHosts, whenReady, isAd, allowNavigation, guardScript, host, site, sameSite, LOGIN };
