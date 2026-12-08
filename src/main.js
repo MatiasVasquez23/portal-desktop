@@ -8,9 +8,6 @@ const { ElectronBlocker } = require('@ghostery/adblocker-electron');
 const REPO = 'MatiasVasquez23/portal-desktop';
 const BAR = 46;
 const SITES = 'persist:sites';
-const UA = process.platform === 'darwin'
-  ? 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36'
-  : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 
 let win = null, homeView = null, barView = null, siteView = null, siteName = '';
 let blocker = null, palette = null, fsBySite = false, updateInfo = null;
@@ -71,7 +68,6 @@ function openSite(url, name) {
   siteName = name || '';
   siteView = new WebContentsView({ webPreferences: { partition: SITES, contextIsolation: true, sandbox: true, nodeIntegration: false } });
   const wc = siteView.webContents;
-  wc.setUserAgent(UA);
   // Pop-ups bloqueados; si es del mismo sitio se abre aquí mismo (nunca en otra ventana).
   wc.setWindowOpenHandler(({ url: u }) => { if (/^https?:/.test(u) && same(u, url)) setImmediate(() => wc.loadURL(u)); return { action: 'deny' }; });
   wc.on('will-navigate', (e, u) => { if (!/^https?:/.test(u)) e.preventDefault(); });
@@ -228,10 +224,14 @@ open "${target}"
 
 // ---- arranque ----
 app.setName('Portal');
+// Se presenta con la identidad real del motor (Chrome de verdad), solo sin el nombre de la app: así no se contradice con lo que el navegador informa por dentro.
+app.userAgentFallback = app.userAgentFallback.replace(/\s(Electron|Portal)\/\S+/g, '');
 app.whenReady().then(async () => {
   loadCfg(); buildMenu(); createWindow();
   try {
     blocker = await ElectronBlocker.fromPrebuiltAdsAndTracking(fetch);
+    // Nunca se bloquea la verificación "no soy un robot" de Cloudflare: si se bloquea, la página queda pegada.
+    blocker.updateFromDiff({ added: ['@@||challenges.cloudflare.com^', '@@||cloudflare.com/cdn-cgi/challenge-platform/', '@@/cdn-cgi/challenge-platform/', '@@||hcaptcha.com^', '@@||newassets.hcaptcha.com^', '@@||google.com/recaptcha/', '@@||gstatic.com/recaptcha/'], removed: [] });
     applyBlock();
     console.log('Bloqueador activo');
   } catch (e) { console.error('Bloqueador no disponible:', e.message); }

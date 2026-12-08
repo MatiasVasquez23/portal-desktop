@@ -223,7 +223,20 @@ function renderHome() {
     const w = Math.round(l.tw * sizeFactor(l)), h = Math.round(w * l.ratio);
     row.style.paddingBottom = (30 + extra) + 'px';
     items.forEach((it, i) => row.appendChild(mk(it, i, w, h)));
-    home.appendChild(row);
+    const wrap = document.createElement('div'); wrap.className = 'rowwrap'; wrap.appendChild(row);
+    const nb = (cls, d, svg) => { const b = document.createElement('button'); b.className = 'navb ' + cls; b.setAttribute('aria-label', d < 0 ? 'Ver anteriores' : 'Ver más'); b.innerHTML = svg; b.onclick = () => row.scrollBy({ left: d * row.clientWidth * .8, behavior: 'smooth' }); wrap.appendChild(b); return b; };
+    const bl = nb('l', -1, '<svg class="i" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>'), br = nb('r', 1, '<svg class="i" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>');
+    const upd = () => { bl.hidden = row.scrollLeft < 8; br.hidden = row.scrollLeft + row.clientWidth >= row.scrollWidth - 8; };
+    row.addEventListener('scroll', upd, { passive: true });
+    // La rueda del mouse (vertical) mueve la fila hacia los lados.
+    row.addEventListener('wheel', e => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); row.style.scrollBehavior = 'auto'; row.scrollLeft += e.deltaY; row.style.scrollBehavior = ''; } }, { passive: false });
+    // Arrastrar con el mouse también la mueve.
+    let dx0 = null, sl0 = 0, moved = false;
+    row.addEventListener('mousedown', e => { if (e.button === 0) { dx0 = e.clientX; sl0 = row.scrollLeft; moved = false; } });
+    addEventListener('mousemove', e => { if (dx0 !== null) { const d = e.clientX - dx0; if (Math.abs(d) > 6) { moved = true; row.style.scrollBehavior = 'auto'; row.scrollLeft = sl0 - d; } } });
+    addEventListener('mouseup', () => { dx0 = null; row.style.scrollBehavior = ''; setTimeout(() => { moved = false; }, 0); });
+    row.addEventListener('click', e => { if (moved) { e.stopPropagation(); e.preventDefault(); } }, true);
+    home.appendChild(wrap); requestAnimationFrame(upd); setTimeout(upd, 400);
   }
   // foco inicial: el último sitio usado, o el primero
   let t = last ? items.findIndex((x, i) => !x.resume && !x.plus && sites[i - (items[0].resume ? 1 : 0)] && sites[i - (items[0].resume ? 1 : 0)].url === last.url) : -1;
