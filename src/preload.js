@@ -1,7 +1,17 @@
 const { contextBridge, ipcRenderer } = require('electron');
+const on = (ch, cb) => ipcRenderer.on(ch, (_e, v) => cb(v));
 contextBridge.exposeInMainWorld('portal', {
   open: (url, name) => ipcRenderer.send('open-site', url, name),
-  external: url => ipcRenderer.send('open-external', url),
+  theme: t => ipcRenderer.send('theme', t),
+  palette: p => ipcRenderer.send('palette', p),
   version: () => ipcRenderer.invoke('app-version'),
-  theme: t => ipcRenderer.send('theme', t)
+  getAdblock: () => ipcRenderer.invoke('get-adblock'),
+  setAdblock: v => ipcRenderer.invoke('set-adblock', v),
+  checkUpdate: () => ipcRenderer.invoke('check-update'),
+  installUpdate: () => ipcRenderer.send('install-update'),
+  onUpdate: cb => on('update', cb),
+  bar: a => ipcRenderer.send('bar', a),
+  barReady: () => ipcRenderer.send('bar-ready'),
+  onBar: cb => on('bar-state', cb),
+  onPalette: cb => on('palette', cb)
 });
