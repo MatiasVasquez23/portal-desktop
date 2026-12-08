@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('portal', {
   installUpdate: () => ipcRenderer.send('install-update'),
   onUpdate: cb => on('update', cb),
   bar: a => ipcRenderer.send('bar', a),
+  onNote: f => ipcRenderer.on('bar-note', (_e, n) => f(n)),
   barReady: () => ipcRenderer.send('bar-ready'),
   onBar: cb => on('bar-state', cb),
   onPalette: cb => on('palette', cb)

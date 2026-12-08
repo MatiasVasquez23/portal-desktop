@@ -4,13 +4,14 @@ const fs = require('fs');
 const { spawn, execFile } = require('child_process');
 const { Readable } = require('stream');
 const { ElectronBlocker } = require('@ghostery/adblocker-electron');
+const B = require('./block.js');
 
 const REPO = 'MatiasVasquez23/portal-desktop';
 const BAR = 46;
 const SITES = 'persist:sites';
 
 let win = null, homeView = null, barView = null, siteView = null, siteName = '';
-let blocker = null, palette = null, fsBySite = false, updateInfo = null;
+let blocker = null, siteUrl = '', pendingOpen = null, palette = null, fsBySite = false, updateInfo = null;
 
 // ---- ajustes del escritorio (bloqueo, tamaño de ventana) ----
 const cfgFile = () => path.join(app.getPath('userData'), 'desktop.json');
@@ -64,13 +65,29 @@ const sendBar = () => {
 
 function openSite(url, name) {
   if (!win || !/^https?:\/\//i.test(url)) return;
+  // Ninguna página parte antes de tener el bloqueo listo.
+  if (!blockReady) { pendingOpen = [url, name]; return; }
   closeSite(false);
+  siteUrl = url;
   siteName = name || '';
   siteView = new WebContentsView({ webPreferences: { partition: SITES, contextIsolation: true, sandbox: true, nodeIntegration: false } });
   const wc = siteView.webContents;
   // Pop-ups bloqueados; si es del mismo sitio se abre aquí mismo (nunca en otra ventana).
-  wc.setWindowOpenHandler(({ url: u }) => { if (/^https?:/.test(u) && same(u, url)) setImmediate(() => wc.loadURL(u)); return { action: 'deny' }; });
-  wc.on('will-navigate', (e, u) => { if (!/^https?:/.test(u)) e.preventDefault(); });
+  wc.setWindowOpenHandler(({ url: u }) => {
+    if (cfg.adblock !== false && B.isAd(u, siteUrl, allowSet())) { note('Ventana bloqueada', u); return { action: 'deny' }; }
+    if (/^https?:/.test(u) && same(u, url)) setImmediate(() => wc.loadURL(u));
+    else note('Ventana emergente bloqueada', u);
+    return { action: 'deny' };
+  });
+  // La página no puede saltar a otro sitio por su cuenta (redirecciones de publicidad): solo mismo sitio, inicio de sesión o dominios permitidos.
+  const guardNav = (e, u) => {
+    if (!/^https?:/.test(u)) { e.preventDefault(); return; }
+    if (cfg.adblock === false || cfg.redirects === false) return;
+    if (!B.allowNavigation(u, siteUrl, wc.getURL(), allowSet())) { e.preventDefault(); note('Redirección bloqueada', u); }
+  };
+  wc.on('will-navigate', guardNav);
+  wc.on('will-redirect', guardNav);
+  wc.on('will-prevent-unload', e => e.preventDefault());
   ['did-navigate', 'did-navigate-in-page', 'page-title-updated', 'did-start-loading', 'did-stop-loading'].forEach(ev => wc.on(ev, sendBar));
   wc.on('enter-html-full-screen', () => { fsBySite = true; win.setFullScreen(true); });
   wc.on('leave-html-full-screen', () => { if (fsBySite) { fsBySite = false; win.setFullScreen(false); } });
@@ -83,6 +100,12 @@ function openSite(url, name) {
   if (palette) barView.webContents.send('palette', palette);
   sendBar();
   wc.focus();
+}
+let blockReady = false, lastNote = null;
+const allowSet = () => new Set(cfg.allow || []);
+function note(text, u) {
+  lastNote = { text, host: B.host(u), url: u, at: Date.now() };
+  if (barView) barView.webContents.send('bar-note', lastNote);
 }
 function closeSite(showHome = true) {
   if (win && fsBySite) { fsBySite = false; win.setFullScreen(false); }
@@ -135,7 +158,12 @@ ipcMain.on('bar', (_e, a) => {
   else if (a === 'reload' && w) w.reload();
   else if (a === 'full' && win) win.setFullScreen(!win.isFullScreen());
   else if (a === 'cast') castPanel();
+  else if (a === 'allow' && w && lastNote && /^https?:/.test(lastNote.url)) {
+    const h = B.site(lastNote.host); cfg.allow = [...new Set([...(cfg.allow || []), h])]; saveCfg();
+    const u = lastNote.url; lastNote = null; barView.webContents.send('bar-note', null); w.loadURL(u);
+  }
 });
+ipcMain.on('guard-script', e => { e.returnValue = cfg.adblock === false ? '' : B.guardScript(cfg.allow || []); });
 ipcMain.handle('app-version', () => app.getVersion());
 ipcMain.handle('get-adblock', () => cfg.adblock !== false);
 ipcMain.handle('set-adblock', (_e, on) => { cfg.adblock = !!on; saveCfg(); applyBlock(); return cfg.adblock; });
@@ -144,10 +172,31 @@ ipcMain.on('install-update', () => installUpdate());
 ipcMain.on('palette-request', e => { if (palette) e.sender.send('palette', palette); });
 ipcMain.on('bar-ready', () => { if (palette) barView.webContents.send('palette', palette); sendBar(); });
 
+let ghostOn = false;
+function ours(d, cb) {
+  if (cfg.adblock === false) return cb({});
+  if (siteUrl && !(d.resourceType === 'mainFrame' && B.allowNavigation(d.url, siteUrl, siteUrl, allowSet())) && B.isAd(d.url, siteUrl, allowSet())) return cb({ cancel: true });
+  if (blocker) return blocker.onBeforeRequest(d, cb);
+  cb({});
+}
 function applyBlock() {
-  if (!blocker) return;
   const ses = session.fromPartition(SITES);
-  if (cfg.adblock === false) blocker.disableBlockingInSession(ses); else blocker.enableBlockingInSession(ses);
+  // Un solo manejador de peticiones: primero la lista de dominios y las rutas de publicidad, después las reglas de Ghostery.
+  if (blocker) {
+    if (cfg.adblock === false && ghostOn) { blocker.disableBlockingInSession(ses); ghostOn = false; }
+    else if (cfg.adblock !== false && !ghostOn) { blocker.enableBlockingInSession(ses); ghostOn = true; }
+  }
+  ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, ours);
+}
+function hardenSession() {
+  const ses = session.fromPartition(SITES);
+  // Nada de avisos del navegador, ubicación ni cámara desde un sitio: solo pantalla completa y portapapeles.
+  const OK = ['fullscreen', 'clipboard-sanitized-write', 'pointerLock', 'media', 'mediaKeySystem', 'speaker-selection'];
+  ses.setPermissionRequestHandler((_wc, perm, cb) => cb(OK.includes(perm) && perm !== 'media'));
+  ses.setPermissionCheckHandler((_wc, perm) => OK.includes(perm) && perm !== 'media');
+  // Descargas que nadie pidió (publicidad que baja programas): se cancelan.
+  ses.on('will-download', (e, item) => { e.preventDefault(); note('Descarga bloqueada', item.getURL()); });
+  ses.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'guard-preload.js') });
 }
 
 // ---- actualización ----
@@ -228,13 +277,21 @@ app.setName('Portal');
 app.userAgentFallback = app.userAgentFallback.replace(/\s(Electron|Portal)\/\S+/g, '');
 app.whenReady().then(async () => {
   loadCfg(); buildMenu(); createWindow();
+  hardenSession();
+  applyBlock();
+  // Lista de dominios del celular y la tele: viene dentro de la app, así que funciona sin internet y desde el primer segundo.
+  await B.loadHosts();
+  blockReady = true; global.__portalBlockReady = true;
+  if (pendingOpen) { const [u, n] = pendingOpen; pendingOpen = null; openSite(u, n); }
+  // Reglas extra de Ghostery (bloqueo fino y limpieza visual): se guardan en disco para que sigan sirviendo sin internet.
   try {
-    blocker = await ElectronBlocker.fromPrebuiltAdsAndTracking(fetch);
+    const cache = path.join(app.getPath('userData'), 'ghostery-engine.bin');
+    blocker = await ElectronBlocker.fromPrebuiltAdsAndTracking(fetch, { path: cache, read: fs.promises.readFile, write: fs.promises.writeFile });
     // Nunca se bloquea la verificación "no soy un robot" de Cloudflare: si se bloquea, la página queda pegada.
     blocker.updateFromDiff({ added: ['@@||challenges.cloudflare.com^', '@@||cloudflare.com/cdn-cgi/challenge-platform/', '@@/cdn-cgi/challenge-platform/', '@@||hcaptcha.com^', '@@||newassets.hcaptcha.com^', '@@||google.com/recaptcha/', '@@||gstatic.com/recaptcha/'], removed: [] });
     applyBlock();
     console.log('Bloqueador activo');
-  } catch (e) { console.error('Bloqueador no disponible:', e.message); }
+  } catch (e) { console.error('Reglas extra no disponibles (queda la lista de dominios):', e.message); }
   setTimeout(() => checkUpdate(false), 6000);
   setInterval(() => checkUpdate(false), 4 * 3600 * 1000);
   app.on('activate', () => { if (!win) createWindow(); });
