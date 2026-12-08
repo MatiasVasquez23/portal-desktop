@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://arnkorlffgghzwfqegts.supabase.co https://api.github.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('portal-theme')||'light'}catch(e){document.documentElement.dataset.theme='light'}</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Portal</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Portal">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#edf3fc">
+<style>
+:root{--bg:#edf3fc;--card:#fff;--line:#dce6f5;--soft:#e3edfb;--text:#0f1941;--muted:#526586;--accent:#2864e6;--on:#fff;--danger:#d0382a;--shadow:0 6px 22px rgba(40,100,230,.08);color-scheme:light}
+:root[data-theme=dark]{--bg:#0a1024;--card:#131a33;--line:#252d4a;--soft:#1b2342;--text:#f2f5ff;--muted:#93a0c4;--accent:#6c9bff;--on:#0a1024;--danger:#ff7a6b;--shadow:none;color-scheme:dark}
+@media(prefers-color-scheme:dark){:root[data-theme=auto]{--bg:#0a1024;--card:#131a33;--line:#252d4a;--soft:#1b2342;--text:#f2f5ff;--muted:#93a0c4;--accent:#6c9bff;--on:#0a1024;--danger:#ff7a6b;--shadow:none;color-scheme:dark}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 "Instrument Sans",-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+body{min-height:100vh;min-height:100dvh;padding:calc(env(safe-area-inset-top) + 18px) 18px calc(env(safe-area-inset-bottom) + 28px);background:var(--bg)}
+header{display:flex;align-items:center;gap:12px;margin:6px 2px 18px}
+header img{width:40px;height:40px;border-radius:12px}
+h1{font-size:26px;margin:0;letter-spacing:-.035em;font-weight:500}
+nav{display:none;gap:8px;margin:0 0 16px}
+nav.on{display:flex}
+nav button{flex:1}
+button{font:inherit;font-weight:500;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:11px 14px;transition:transform .16s cubic-bezier(.23,1,.32,1),background .16s}
+button:active{transform:scale(.97)}
+button.on,button.primary{background:var(--accent);color:var(--on);border-color:transparent;font-weight:600}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+button.danger{color:var(--danger)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.tile{display:flex;flex-direction:column;align-items:flex-start;gap:10px;text-decoration:none;color:var(--text);position:relative;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;box-shadow:var(--shadow);animation:rise .32s cubic-bezier(.2,.8,.2,1) both;transition:transform .16s cubic-bezier(.23,1,.32,1),border-color .16s}
+.tile:active{transform:scale(.97)}
+.tile .ic{width:42px;height:42px;border-radius:13px;display:grid;place-items:center;font-size:19px;font-weight:600;color:#fff}
+.tile .nm{font-size:15px;font-weight:600;letter-spacing:-.01em;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:6px}
+.tile .x{position:absolute;top:10px;right:10px;width:28px;height:28px;border-radius:50%;background:var(--soft);border:1px solid var(--line);color:var(--danger);display:none;place-items:center;font-size:15px;padding:0}
+.owner .tile .x{display:grid}
+.add{box-shadow:none;border-style:dashed}.add .ic{background:var(--soft);color:var(--accent)}
+.note{color:var(--muted);font-size:13px;margin:26px 2px 0}
+.hint{display:none;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:0 0 18px;font-size:14px;color:var(--muted)}
+.hint.on{display:block}
+.row{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin:0 0 10px;display:flex;gap:12px;align-items:center}
+.row .t{flex:1;min-width:0}.row .t b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.row .t span{color:var(--muted);font-size:13px}
+.empty{color:var(--muted);text-align:center;padding:40px 0}
+footer{margin-top:30px;display:flex;gap:10px;justify-content:center}
+footer button{font-size:13px;color:var(--muted);background:none}
+dialog{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:20px;padding:20px;width:min(92vw,360px)}
+dialog::backdrop{background:#0a102488}
+dialog h2{margin:0 0 6px;font-size:18px}dialog p{margin:0 0 14px;color:var(--muted);font-size:14px}
+input{width:100%;font:inherit;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin:0 0 14px}
+.btns{display:flex;gap:10px;justify-content:flex-end}
+.adb{display:none;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin:0 0 18px}
+.adb.on{display:block}
+.adb summary{font-weight:600;cursor:pointer}
+.adb ol{margin:12px 0 12px 20px;padding:0;color:var(--muted);font-size:14px}.adb li{margin:0 0 8px}
+.adb li b{color:var(--text)}
+.adb a.btn{display:block;text-align:center;text-decoration:none;color:var(--on);background:var(--accent);border-radius:12px;padding:12px;font-weight:600;margin:12px 0 4px}
+.adb small{display:block;color:var(--muted);font-size:12px;margin-top:8px}
+.upd{background:var(--soft);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:0 0 16px;display:flex;gap:12px;align-items:center;justify-content:space-between}
+.upd[hidden]{display:none}
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 24px);transform:translateX(-50%);background:#000d;border:1px solid var(--line);padding:10px 16px;border-radius:14px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s}
+.toast.on{opacity:1}
+</style>
+</head>
+<body>
+<header><img src="logo.png" alt=""><h1>Portal</h1></header>
+<nav id="tabs"><button id="tApps" class="on">Apps</button><button id="tDev">Aparatos</button></nav>
+<div id="upd" class="upd" hidden></div>
+<main id="apps" class="grid"></main>
+<main id="devs" hidden></main>
+<footer><button id="theme">Tema</button><button id="own">Entrar como dueño</button><button id="out" hidden>Salir de dueño</button></footer>
+
+<dialog id="dlg"><form method="dialog"><h2 id="dt"></h2><p id="dp"></p><input id="di" autocomplete="off" autocapitalize="none" spellcheck="false"><div class="btns"><button value="no" id="dn">Cancelar</button><button value="ok" id="dok" class="primary">Aceptar</button></div></form></dialog>
+<div class="toast" id="toast"></div>
+
+<script>
+const API="https://arnkorlffgghzwfqegts.supabase.co/functions/v1/portal";
+const COLORS=["#3552c8","#6c43b0","#1d7a4c","#b43a3a","#b06a17","#aa3a72","#10777d","#4b5566"];
+const $=id=>document.getElementById(id);
+let sites=[],owner=localStorage.getItem("owner")||"";
+
+function toast(t){const e=$("toast");e.textContent=t;e.classList.add("on");clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove("on"),2400)}
+function ask(title,text,{value="",ok="Aceptar",input=true,danger=false}={}){
+  return new Promise(res=>{const d=$("dlg");$("dt").textContent=title;$("dp").textContent=text;const i=$("di");i.hidden=!input;i.value=value;
+    const b=$("dok");b.textContent=ok;b.className=danger?"danger":"primary";
+    d.onclose=()=>res(d.returnValue==="ok"?(input?i.value.trim():true):null);d.showModal();if(input)setTimeout(()=>i.focus(),50)})}
+function norm(u){u=(u||"").trim();if(!u||/\s/.test(u))return null;if(!/^https?:\/\//i.test(u))u="https://"+u;try{const x=new URL(u);return x.hostname.includes(".")?x.href.replace(/\/$/,""):null}catch{return null}}
+function nameOf(u){try{const h=new URL(u).hostname.replace(/^www\./,"").split(".");const n=h.length>1?h[h.length-2]:h[0];return n.charAt(0).toUpperCase()+n.slice(1)}catch{return u}}
+function ago(iso){const m=Math.max(0,(Date.now()-new Date(iso))/60000);if(m<2)return"ahora";if(m<120)return"hace "+Math.round(m)+" min";if(m<2880)return"hace "+Math.round(m/60)+" h";return"hace "+Math.round(m/1440)+" d"}
+
+async function load(){
+  try{const r=await fetch(API+"?t="+Date.now());if(!r.ok)throw 0;const j=await r.json();sites=j.sites||[];localStorage.setItem("sites",JSON.stringify(sites))}
+  catch{try{sites=JSON.parse(localStorage.getItem("sites")||"[]")}catch{sites=[]}}
+  render()}
+function render(){
+  document.body.classList.toggle("owner",!!owner);
+  $("tabs").classList.toggle("on",!!owner);$("own").hidden=!!owner;$("out").hidden=!owner;
+  const g=$("apps");g.innerHTML="";
+  sites.forEach((s,i)=>{const a=document.createElement("a");a.className="tile";a.href="#";a.onclick=e=>{e.preventDefault();window.portal.open(s.url,s.name||nameOf(s.url))};
+    a.innerHTML='<div class="ic"></div><div class="nm"></div><button class="x" type="button" aria-label="Quitar">×</button>';
+    const ic=a.querySelector(".ic");ic.style.background=COLORS[((s.color%8)+8)%8];ic.textContent=(s.name||nameOf(s.url)).charAt(0).toUpperCase();
+    a.querySelector(".nm").textContent=s.name||nameOf(s.url);
+    a.querySelector(".x").onclick=async e=>{e.preventDefault();e.stopPropagation();if(await ask("Quitar "+(s.name||nameOf(s.url)),"Se quitará de todos los aparatos.",{input:false,ok:"Quitar",danger:true})){sites.splice(i,1);save()}};
+    g.appendChild(a)});
+  if(owner){const a=document.createElement("button");a.className="tile add";a.innerHTML='<div class="ic">+</div><div class="nm">Agregar</div>';a.onclick=add;g.appendChild(a)}
+  if(!sites.length&&!owner){g.innerHTML='<div class="empty" style="grid-column:1/-1">Todavía no hay apps en la lista.</div>'}}
+async function save(){
+  try{const r=await fetch(API,{method:"PUT",headers:{"X-Owner-Key":owner,"Content-Type":"application/json"},body:JSON.stringify({version:1,sites})});
+    if(r.status===403){toast("El código ya no es válido");owner="";localStorage.removeItem("owner")}else if(!r.ok)throw 0;else{localStorage.setItem("sites",JSON.stringify(sites));toast("Lista publicada")}}
+  catch{toast("No pude guardar. Revisa tu internet.");load()}
+  render()}
+async function add(){
+  const t=await ask("Agregar app","Escribe la dirección, por ejemplo kick.com",{ok:"Agregar"});if(t===null)return;
+  const u=norm(t);if(!u){toast("Esa dirección no es válida");return}
+  if(sites.some(s=>s.url.toLowerCase()===u.toLowerCase())){toast("Ya está en la lista");return}
+  const n=nameOf(u);let h=0;for(const c of n)h=(h*31+c.charCodeAt(0))|0;
+  sites.push({name:n,url:u,color:Math.abs(h)%8});save()}
+$("own").onclick=async()=>{
+  const c=await ask("Código de dueño","Escribe tu código para agregar y quitar apps.",{ok:"Entrar"});if(!c)return;
+  try{const r=await fetch(API+"?check=1",{headers:{"X-Owner-Key":c.trim().toUpperCase()}});
+    if(r.ok){owner=c.trim().toUpperCase();localStorage.setItem("owner",owner);toast("Listo: eres el dueño");render()}else toast("Ese código no es válido")}
+  catch{toast("No pude revisar el código. Revisa tu internet.")}};
+$("out").onclick=()=>{owner="";localStorage.removeItem("owner");show("apps");render()};
+
+function show(w){const a=w==="apps";$("apps").hidden=!a;$("devs").hidden=a;$("tApps").classList.toggle("on",a);$("tDev").classList.toggle("on",!a);if(!a)devices()}
+$("tApps").onclick=()=>show("apps");$("tDev").onclick=()=>show("devs");
+async function devices(){
+  const box=$("devs");box.innerHTML='<div class="empty">Buscando…</div>';
+  try{const r=await fetch(API+"?devices=1",{headers:{"X-Owner-Key":owner}});if(!r.ok)throw 0;const list=(await r.json()).devices||[];
+    box.innerHTML="";if(!list.length)box.innerHTML='<div class="empty">Ningún aparato todavía.</div>';
+    list.forEach(d=>{const el=document.createElement("div");el.className="row";
+      el.innerHTML='<div class="t"><b></b><span></span></div><button class="danger" type="button">Quitar</button>';
+      el.querySelector("b").textContent=(d.name?d.name+" · ":"")+d.model;
+      el.querySelector("span").textContent=(d.kind==="tv"?"Tele":"Celular")+" · "+d.version+" · "+ago(d.last_seen);
+      el.querySelector("button").onclick=async()=>{if(await ask("Quitar aparato",d.model+". Si vuelve a abrir la app, reaparece.",{input:false,ok:"Quitar",danger:true})){await fetch(API+"?device="+encodeURIComponent(d.id),{method:"DELETE",headers:{"X-Owner-Key":owner}});devices()}};
+      box.appendChild(el)})}
+  catch{box.innerHTML='<div class="empty">No pude traer los aparatos.</div>'}}
+
+load();
+(async()=>{try{const cur=await window.portal.version();const r=await fetch("https://api.github.com/repos/MatiasVasquez23/portal-desktop/releases/latest");if(!r.ok)return;const j=await r.json();const v=(j.tag_name||"").replace(/^v/,"");
+ const a=v.split(".").map(Number),b=cur.split(".").map(Number);let newer=false;for(let i=0;i<3;i++){if((a[i]||0)>(b[i]||0)){newer=true;break}if((a[i]||0)<(b[i]||0))break}
+ if(v&&newer){const u=$("upd");u.hidden=false;u.innerHTML='<span>Hay una versión nueva de Portal ('+v+').</span><button class="primary" type="button">Descargar</button>';u.querySelector("button").onclick=()=>window.portal.external(j.html_url)}}catch{}})();
+</script>
+<script>
+(function(){var order=['light','dark','auto'],names={light:'Tema: claro',dark:'Tema: oscuro',auto:'Tema: del aparato'},b=document.getElementById('theme');
+function show(){var t=document.documentElement.dataset.theme;b.textContent=names[t]||names.light}
+b.addEventListener('click',function(){var t=document.documentElement.dataset.theme,n=order[(order.indexOf(t)+1)%3];document.documentElement.dataset.theme=n;try{localStorage.setItem('portal-theme',n)}catch(e){};window.portal.theme(n);show();
+var m=document.querySelector('meta[name=theme-color]');m.content=n==='dark'?'#0a1024':'#edf3fc'});show()})();
+</script>
+</body>
+</html>
