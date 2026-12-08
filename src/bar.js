@@ -1,8 +1,10 @@
 const $ = id => document.getElementById(id);
-['home', 'back', 'fwd', 'reload', 'cast', 'full'].forEach(a => { $(a).onclick = () => window.portal.bar(a); });
+['home', 'back', 'fwd', 'reload', 'shield', 'cast', 'full'].forEach(a => { $(a).onclick = () => window.portal.bar(a); });
 window.portal.onPalette(p => { const r = document.documentElement.style; ['paper', 'card', 'line', 'soft', 'text', 'muted', 'acc', 'onacc'].forEach(k => r.setProperty('--' + k, p[k])); });
 window.portal.onBar(s => {
   $('back').disabled = !s.back; $('fwd').disabled = !s.fwd;
+  $('shield').classList.toggle('off', !s.shield); $('bn').textContent = s.shield && s.blocked ? s.blocked : '';
+  $('shield').title = s.shield ? 'Bloqueo activo en este sitio (' + (s.blocked || 0) + ' bloqueados). Toca para desactivarlo aquí' : 'Bloqueo desactivado en este sitio. Toca para activarlo';
   let host = ''; try { host = new URL(s.url).hostname.replace(/^www\./, ''); } catch {}
   $('t').innerHTML = '<b></b>' + (host ? ' · ' + host.replace(/[<&]/g, '') : '');
   $('t').firstChild.textContent = s.title || '';

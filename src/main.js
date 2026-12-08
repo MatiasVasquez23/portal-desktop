@@ -60,7 +60,7 @@ function same(a, b) {
 const sendBar = () => {
   if (!barView || !siteView) return;
   const wc = siteView.webContents;
-  barView.webContents.send('bar-state', { title: siteName, url: wc.getURL(), back: wc.navigationHistory.canGoBack(), fwd: wc.navigationHistory.canGoForward(), full: !!(win && win.isFullScreen()) });
+  barView.webContents.send('bar-state', { title: siteName, url: wc.getURL(), back: wc.navigationHistory.canGoBack(), fwd: wc.navigationHistory.canGoForward(), full: !!(win && win.isFullScreen()), shield: shieldOn(), blocked: blockedCount });
 };
 
 function openSite(url, name) {
@@ -68,23 +68,29 @@ function openSite(url, name) {
   // Ninguna página parte antes de tener el bloqueo listo.
   if (!blockReady) { pendingOpen = [url, name]; return; }
   closeSite(false);
-  siteUrl = url;
+  siteUrl = url; blockedCount = 0; landing = true;
+  clearTimeout(landTimer); landTimer = setTimeout(() => { landing = false; }, 12000);
   siteName = name || '';
   siteView = new WebContentsView({ webPreferences: { partition: SITES, contextIsolation: true, sandbox: true, nodeIntegration: false } });
   const wc = siteView.webContents;
   // Pop-ups bloqueados; si es del mismo sitio se abre aquí mismo (nunca en otra ventana).
   wc.setWindowOpenHandler(({ url: u }) => {
-    if (cfg.adblock !== false && B.isAd(u, siteUrl, allowSet())) { note('Ventana bloqueada', u); return { action: 'deny' }; }
+    if (shieldOn() && B.isAd(u, siteUrl, allowSet())) { countBlock(); note('Ventana bloqueada', u); return { action: 'deny' }; }
     if (/^https?:/.test(u) && same(u, url)) setImmediate(() => wc.loadURL(u));
-    else note('Ventana emergente bloqueada', u);
+    else if (shieldOn()) { countBlock(); note('Ventana emergente bloqueada', u); }
     return { action: 'deny' };
   });
   // La página no puede saltar a otro sitio por su cuenta (redirecciones de publicidad): solo mismo sitio, inicio de sesión o dominios permitidos.
   const guardNav = (e, u) => {
+    if (e.isMainFrame === false) return;               // lo que pasa dentro de un reproductor o marco no se toca
     if (!/^https?:/.test(u)) { e.preventDefault(); return; }
-    if (cfg.adblock === false || cfg.redirects === false) return;
-    if (!B.allowNavigation(u, siteUrl, wc.getURL(), allowSet())) { e.preventDefault(); note('Redirección bloqueada', u); }
+    if (!shieldOn() || cfg.redirects === false) return;
+    // Al abrir el sitio, lo que él mismo decida (cambio de dominio, www, país) se respeta, salvo que sea publicidad conocida.
+    if (landing && !B.isAd(u, siteUrl, allowSet())) return;
+    if (!B.allowNavigation(u, siteUrl, wc.getURL(), allowSet())) { e.preventDefault(); countBlock(); note('Redirección bloqueada', u); }
   };
+  wc.on('did-navigate', () => { if (landing) siteUrl = wc.getURL() || siteUrl; });
+  wc.on('did-finish-load', () => { clearTimeout(landTimer); landTimer = setTimeout(() => { landing = false; }, 2500); });
   wc.on('will-navigate', guardNav);
   wc.on('will-redirect', guardNav);
   wc.on('will-prevent-unload', e => e.preventDefault());
@@ -101,7 +107,11 @@ function openSite(url, name) {
   sendBar();
   wc.focus();
 }
-let blockReady = false, lastNote = null;
+let blockReady = false, lastNote = null, landing = false, blockedCount = 0, landTimer = null, barTick = 0;
+// ¿Está el bloqueo activo para el sitio abierto? Se puede apagar para un sitio solo (escudo de la barra).
+const siteKey = () => B.site(B.host(siteUrl));
+const shieldOn = () => cfg.adblock !== false && !(cfg.off || []).includes(siteKey());
+const countBlock = () => { blockedCount++; if (Date.now() - barTick > 700) { barTick = Date.now(); sendBar(); } };
 const allowSet = () => new Set(cfg.allow || []);
 function note(text, u) {
   lastNote = { text, host: B.host(u), url: u, at: Date.now() };
@@ -158,12 +168,19 @@ ipcMain.on('bar', (_e, a) => {
   else if (a === 'reload' && w) w.reload();
   else if (a === 'full' && win) win.setFullScreen(!win.isFullScreen());
   else if (a === 'cast') castPanel();
+  else if (a === 'shield' && siteUrl) {
+    const k = siteKey(), off = new Set(cfg.off || []);
+    if (off.has(k)) off.delete(k); else off.add(k);
+    cfg.off = [...off]; saveCfg(); blockedCount = 0;
+    if (w) w.reloadIgnoringCache();
+    sendBar();
+  }
   else if (a === 'allow' && w && lastNote && /^https?:/.test(lastNote.url)) {
     const h = B.site(lastNote.host); cfg.allow = [...new Set([...(cfg.allow || []), h])]; saveCfg();
     const u = lastNote.url; lastNote = null; barView.webContents.send('bar-note', null); w.loadURL(u);
   }
 });
-ipcMain.on('guard-script', e => { e.returnValue = cfg.adblock === false ? '' : B.guardScript(cfg.allow || []); });
+ipcMain.on('guard-script', e => { e.returnValue = !shieldOn() ? '' : B.guardScript(cfg.allow || []); });
 ipcMain.handle('app-version', () => app.getVersion());
 ipcMain.handle('get-adblock', () => cfg.adblock !== false);
 ipcMain.handle('set-adblock', (_e, on) => { cfg.adblock = !!on; saveCfg(); applyBlock(); return cfg.adblock; });
@@ -174,9 +191,9 @@ ipcMain.on('bar-ready', () => { if (palette) barView.webContents.send('palette',
 
 let ghostOn = false;
 function ours(d, cb) {
-  if (cfg.adblock === false) return cb({});
-  if (siteUrl && !(d.resourceType === 'mainFrame' && B.allowNavigation(d.url, siteUrl, siteUrl, allowSet())) && B.isAd(d.url, siteUrl, allowSet())) return cb({ cancel: true });
-  if (blocker) return blocker.onBeforeRequest(d, cb);
+  if (cfg.adblock === false || !shieldOn()) return cb({});
+  if (siteUrl && !(d.resourceType === 'mainFrame' && B.allowNavigation(d.url, siteUrl, siteUrl, allowSet())) && B.isAd(d.url, siteUrl, allowSet())) { countBlock(); return cb({ cancel: true }); }
+  if (blocker) return blocker.onBeforeRequest(d, r => { if (r && (r.cancel || r.redirectURL)) countBlock(); cb(r); });
   cb({});
 }
 function applyBlock() {
