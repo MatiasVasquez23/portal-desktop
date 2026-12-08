@@ -1,13 +1,13 @@
 {
   "name": "portal-desktop",
   "productName": "Portal",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Portal: abre cualquier página como una app",
   "author": "Matías Vásquez Gatica",
   "main": "src/main.js",
   "scripts": { "start": "electron .", "dist": "electron-builder" },
   "dependencies": { "@ghostery/adblocker-electron": "^2.5.0" },
-  "devDependencies": { "electron": "^33.2.0", "electron-builder": "^25.1.8" },
+  "devDependencies": { "electron": "^37.2.0", "electron-builder": "^25.1.8" },
   "build": {
     "appId": "cl.madeby.portal.desktop",
     "productName": "Portal",

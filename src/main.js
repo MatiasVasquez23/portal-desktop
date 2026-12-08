@@ -73,7 +73,7 @@ app.whenReady().then(async () => {
   buildMenu(); makeHome();
   try {
     blocker = await ElectronBlocker.fromPrebuiltAdsAndTracking(fetch);
-    blocker.enableBlockingInSession(session.fromPartition(SITES));
+    blocker.enableBlockingInSession(session.fromPartition(SITES)); console.log('Bloqueador activo');
   } catch (e) { console.error('Bloqueador no disponible:', e.message); }
   app.on('activate', () => { if (!home) makeHome(); });
 });
