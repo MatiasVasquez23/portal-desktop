@@ -79,11 +79,27 @@ const SIDE_PANEL_JS = '(function(){var SAFE=/challenges\\.cloudflare|recaptcha|h
   + 'if(!a.hostname||site(a.hostname)==site(location.hostname)||SAFE.test(e.src))continue;var r=e.getBoundingClientRect();var vw=innerWidth,vh=innerHeight;'
   + 'if(r.height>=vh*0.5&&r.width>=vw*0.12&&r.width<=vw*0.4&&r.height/r.width>=1.2&&r.right>vw*0.5){e.__wtvSide=1;e.style.setProperty("display","none","important")}}}'
   + '[1500,4000,8000,15000].forEach(function(ms){setTimeout(scan,ms)});setInterval(scan,20000)})();';
+
+// Anuncio flotante dentro del reproductor ("UNMUTE" + cerrar + mensaje): se detecta por su forma, sin depender del dominio.
+// Un reproductor normal tiene "unmute" pero no un cuadro con botón de cerrar; el video grande de la página nunca se toca.
+const FLOAT_AD_JS = '(function(){var CLOSE="[aria-label*=lose i],[class*=close i],[id*=close i],[title*=lose i],[aria-label*=errar i]";'
+  + 'function vis(e){var r=e.getBoundingClientRect();return r.width>0&&r.height>0}'
+  + 'function bigVideo(e){var v=e.querySelectorAll("video");for(var i=0;i<v.length;i++){var r=v[i].getBoundingClientRect();if(r.width*r.height>innerWidth*innerHeight*0.3)return true}return false}'
+  + 'function hasClose(e){if(e.querySelector(CLOSE))return true;var k=e.querySelectorAll("button,div,span,a,svg");for(var i=0;i<k.length&&i<60;i++){var t=(k[i].textContent||"").trim();if(t.length<=2&&/^[\\u00d7\\u2715\\u2716\\u2573xX]$/.test(t))return true}return false}'
+  + 'function pos(e){var p=getComputedStyle(e).position;return p==="fixed"||p==="absolute"}'
+  + 'function scan(){if(!document.body||document.fullscreenElement&&false)return;var k=document.body.querySelectorAll("button,div,span,a");'
+  + 'for(var i=0;i<k.length&&i<4000;i++){var e=k[i];if(e.__wtvF||e.children.length>2)continue;var t=(e.textContent||"").trim();if(!/^un-?mute( sound)?$/i.test(t))continue;'
+  + 'var c=e,best=null;for(var d=0;d<7&&c&&c!==document.body&&c!==document.documentElement;d++){if(bigVideo(c))break;var r=c.getBoundingClientRect();if(r.width*r.height>innerWidth*innerHeight*0.6)break;'
+  + 'if(hasClose(c)&&(pos(c)||c.parentElement&&pos(c.parentElement)||d>=2))best=c;c=c.parentElement}'
+  + 'if(best&&vis(best)){e.__wtvF=1;best.style.setProperty("display","none","important");try{best.setAttribute("data-wtv-hid","1")}catch(x){}}}}'
+  + '[800,2000,4000,7000,12000].forEach(function(ms){setTimeout(scan,ms)});setInterval(scan,3000);'
+  + 'new MutationObserver(function(){clearTimeout(window.__wtvFT);window.__wtvFT=setTimeout(scan,400)}).observe(document.documentElement,{childList:true,subtree:true})})();';
 const cssOf = list => (list && list.length ? list.join(',') + '{display:none!important}' : '');
 const hideJs = list => !cssOf(list) ? '' : '(function(){var s=document.createElement("style");s.id="webtv-hide";s.textContent=' + JSON.stringify(cssOf(list)) + ';document.documentElement.appendChild(s)})();';
 
 function guardScript(allowedList, hideList) {
-  return GUARD + '(' + JSON.stringify([...LOGIN, ...(allowedList || [])]) + ');' + cosmeticJs + SIDE_PANEL_JS + hideJs(hideList);
+  return GUARD + '(' + JSON.stringify([...LOGIN, ...(allowedList || [])]) + ');' + cosmeticJs + SIDE_PANEL_JS + FLOAT_AD_JS + hideJs(hideList);
 }
 
-module.exports = { cssOf, CHAT_WIDGETS, loadHosts, whenReady, isAd, allowNavigation, guardScript, host, site, sameSite, LOGIN };
+function frameScript() { return FLOAT_AD_JS; }
+module.exports = { frameScript, cssOf, CHAT_WIDGETS, loadHosts, whenReady, isAd, allowNavigation, guardScript, host, site, sameSite, LOGIN };

@@ -98,7 +98,7 @@ function openSite(url, name) {
   siteUrl = url; blockedCount = 0; landing = true; seen.clear();
   clearTimeout(landTimer); landTimer = setTimeout(() => { landing = false; }, 12000);
   siteName = name || '';
-  siteView = new WebContentsView({ webPreferences: { partition: SITES, contextIsolation: true, sandbox: true, nodeIntegration: false } });
+  siteView = new WebContentsView({ webPreferences: { partition: SITES, contextIsolation: true, sandbox: true, nodeIntegration: false, nodeIntegrationInSubFrames: true } });
   const wc = siteView.webContents;
   // Pop-ups bloqueados; si es del mismo sitio se abre aquí mismo (nunca en otra ventana).
   wc.setWindowOpenHandler(({ url: u }) => {
@@ -262,7 +262,7 @@ function openSplit(layoutName, list) {
   if (list.length > 2 && splitLayout !== 'q') splitLayout = 'q';
   blockedCount = 0; seen.clear(); landing = false;
   list.forEach((it, i) => {
-    const view = new WebContentsView({ webPreferences: { partition: SITES, contextIsolation: true, sandbox: true, nodeIntegration: false } });
+    const view = new WebContentsView({ webPreferences: { partition: SITES, contextIsolation: true, sandbox: true, nodeIntegration: false, nodeIntegrationInSubFrames: true } });
     const wc = view.webContents, pane = { view, url: it.url, name: it.name || '', muted: i !== 0 ? false : false, vol: 100, born: Date.now() };
     panes.push(pane); paneUrl.set(wc.id, it.url);
     wc.setWindowOpenHandler(({ url: u }) => {
@@ -329,8 +329,9 @@ ipcMain.on('bar', (_e, a) => {
     const u = lastNote.url; lastNote = null; barView.webContents.send('bar-note', null); w.loadURL(u);
   }
 });
-ipcMain.on('guard-script', e => {
+ipcMain.on('guard-script', (e, kind) => {
   const su = paneUrl.get(e.sender.id) || siteUrl;
+  if (kind === 'frame') { e.returnValue = shieldFor(su) ? B.frameScript() : ''; return; }
   e.returnValue = !shieldFor(su) ? '' : B.guardScript(cfg.allow || [], hideOf(su));
 });
 function toggleShield() {
