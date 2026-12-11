@@ -11,6 +11,8 @@ const BAR = 46;
 const SITES = 'persist:sites';
 
 let win = null, homeView = null, barView = null, siteView = null, siteName = '';
+let panes = [], paneFull = -1, activePane = 0, splitLayout = 'h';
+const paneUrl = new Map();   // id del contenido -> sitio de ese panel
 let blocker = null, siteUrl = '', pendingOpen = null, palette = null, fsBySite = false, updateInfo = null;
 
 // ---- ajustes del escritorio (bloqueo, tamaño de ventana) ----
@@ -27,12 +29,29 @@ function layout() {
   const cb = win.contentView.getBounds();
   const w = cb.width || win.getContentSize()[0], h = cb.height || win.getContentSize()[1];
   homeView.setBounds({ x: 0, y: 0, width: w, height: h });
-  if (siteView) {
+  if (panes.length) {
+    const full = win.isFullScreen(), top = full ? 0 : BAR, H = h - top;
+    barView.setVisible(!full);
+    barView.setBounds({ x: 0, y: 0, width: w, height: BAR });
+    paneRects(w, H, top).forEach((r, i) => {
+      const v = panes[i].view;
+      if (paneFull >= 0) { v.setVisible(i === paneFull); v.setBounds(i === paneFull ? { x: 0, y: top, width: w, height: H } : r); }
+      else { v.setVisible(true); v.setBounds(r); }
+    });
+  } else if (siteView) {
     const full = win.isFullScreen();
     barView.setVisible(!full);
     barView.setBounds({ x: 0, y: 0, width: w, height: BAR });
     siteView.setBounds({ x: 0, y: full ? 0 : BAR, width: w, height: full ? h : h - BAR });
   }
+}
+// Pantalla dividida: 'h' dos lado a lado, 'v' dos uno sobre otro, 'q' cuatro en cuadrícula.
+function paneRects(w, H, top) {
+  const G = 2, n = panes.length, out = [];
+  const cols = splitLayout === 'v' ? 1 : (n > 2 ? 2 : n), rows = splitLayout === 'h' ? 1 : Math.ceil(n / cols);
+  const cw = Math.floor((w - G * (cols - 1)) / cols), ch = Math.floor((H - G * (rows - 1)) / rows);
+  for (let i = 0; i < n; i++) { const c = i % cols, r = Math.floor(i / cols); out.push({ x: c * (cw + G), y: top + r * (ch + G), width: cw, height: ch }); }
+  return out;
 }
 // Windows termina de cambiar el tamaño un instante después del aviso: se vuelve a acomodar para no dejar franjas.
 function relayout() { layout(); [50, 160, 400, 900].forEach(ms => setTimeout(() => { if (win) layout(); }, ms)); }
@@ -65,6 +84,7 @@ function same(a, b) {
 }
 const sendBar = () => {
   if (!barView || !siteView) return;
+  if (panes.length) { /* título del panel activo */ }
   const wc = siteView.webContents;
   barView.webContents.send('bar-state', { title: siteName, url: wc.getURL(), back: wc.navigationHistory.canGoBack(), fwd: wc.navigationHistory.canGoForward(), full: !!(win && win.isFullScreen()), shield: shieldOn(), blocked: blockedCount });
 };
@@ -74,6 +94,7 @@ function openSite(url, name) {
   // Ninguna página parte antes de tener el bloqueo listo.
   if (!blockReady) { pendingOpen = [url, name]; return; }
   closeSite(false);
+  if (barView) barView.webContents.send('split-state', { panes: [] });
   siteUrl = url; blockedCount = 0; landing = true; seen.clear();
   clearTimeout(landTimer); landTimer = setTimeout(() => { landing = false; }, 12000);
   siteName = name || '';
@@ -104,6 +125,7 @@ function openSite(url, name) {
   wc.on('enter-html-full-screen', () => { fsBySite = true; win.setFullScreen(true); });
   wc.on('leave-html-full-screen', () => { if (fsBySite) { fsBySite = false; win.setFullScreen(false); } });
   wc.on('page-title-updated', (e, t) => { e.preventDefault(); win && win.setTitle((siteName ? siteName + ' — ' : '') + t); });
+  hideMenu(wc, () => siteUrl);
   win.contentView.addChildView(siteView);
   win.contentView.addChildView(barView);
   homeView.setVisible(false);
@@ -133,7 +155,11 @@ function note(text, u) {
 }
 function closeSite(showHome = true) {
   if (win && fsBySite) { fsBySite = false; win.setFullScreen(false); }
-  if (siteView) {
+  if (panes.length) {
+    panes.forEach(p => { try { win.contentView.removeChildView(p.view); } catch {} try { p.view.webContents.close(); } catch {} });
+    try { win.contentView.removeChildView(barView); } catch {}
+    panes = []; paneUrl.clear(); paneFull = -1; siteView = null; siteUrl = '';
+  } else if (siteView) {
     try { win.contentView.removeChildView(siteView); } catch {}
     try { win.contentView.removeChildView(barView); } catch {}
     try { siteView.webContents.close(); } catch {}
@@ -170,6 +196,121 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
 }
 
+
+// ---- Ocultar este elemento (clic derecho) ----
+// Marca una caja (o un marco de otro sitio) como molesta: se oculta ahora y cada vez que vuelvas a ese sitio.
+const PICK_JS = (x, y) => `(function(x,y){
+  var e=document.elementFromPoint(x,y); if(!e) return null;
+  if(e.tagName==='IFRAME'||e.tagName==='FRAME'){ var h=''; try{h=new URL(e.src).hostname}catch(_){}
+    return {kind:'iframe',host:h,sel:h?'iframe[src*="'+h.replace(/"/g,'')+'"]':''}; }
+  var vw=innerWidth,vh=innerHeight,r;
+  // si es un hijo chico, se sube hasta la caja que lo contiene (sin pasar de media pantalla)
+  for(var i=0;i<6&&e.parentElement&&e.parentElement!==document.body&&e.parentElement!==document.documentElement;i++){
+    var p=e.parentElement; r=p.getBoundingClientRect(); if(r.width*r.height>vw*vh*0.45) break;
+    var b=e.getBoundingClientRect(); if(b.width*b.height>=vw*vh*0.04) break; e=p; }
+  function esc(s){return (window.CSS&&CSS.escape)?CSS.escape(s):s.replace(/[^\\w-]/g,'\\\\$&')}
+  function one(el){ if(el.id&&!/\\d{4,}/.test(el.id)&&document.querySelectorAll('#'+esc(el.id)).length===1) return '#'+esc(el.id);
+    var c=[].slice.call(el.classList).filter(function(k){return k.length<32&&!/\\d{4,}/.test(k)}).slice(0,2);
+    var t=el.tagName.toLowerCase(); return c.length?t+'.'+c.map(esc).join('.'):t; }
+  var el=e,parts=[],sel='';
+  for(var d=0;d<4&&el&&el!==document.body;d++){ parts.unshift(one(el)); sel=parts.join(' > ');
+    var n=0; try{n=document.querySelectorAll(sel).length}catch(_){n=9} if(n===1) break; el=el.parentElement; }
+  var cnt=0; try{cnt=document.querySelectorAll(sel).length}catch(_){}
+  if(!sel||cnt<1||cnt>3) return null;
+  return {kind:'box',sel:sel};
+})(${x},${y})`;
+function hideMenu(wc, urlOf) {
+  wc.on('context-menu', async (_e, params) => {
+    const su = urlOf(), key = B.site(B.host(su));
+    if (!/^https?:/.test(su) || !win) return;
+    const items = [{ label: 'Ocultar este elemento (publicidad o spam)', click: async () => {
+      let pick = null; try { pick = await wc.executeJavaScript(PICK_JS(params.x, params.y)); } catch {}
+      if (!pick || !pick.sel) { note('No pude marcar ese elemento', su); return; }
+      cfg.hide = cfg.hide || {}; cfg.hide[key] = [...new Set([...(cfg.hide[key] || []), pick.sel])];
+      if (pick.kind === 'iframe' && pick.host && B.site(pick.host) !== key) cfg.blockHosts = [...new Set([...(cfg.blockHosts || []), B.site(pick.host)])];
+      saveCfg();
+      try { await wc.insertCSS(B.cssOf([pick.sel])); } catch {}
+      note('Elemento oculto', su);
+    } }];
+    if ((cfg.hide && (cfg.hide[key] || []).length)) items.push({ label: 'Volver a mostrar lo que oculté en este sitio', click: () => {
+      delete cfg.hide[key]; saveCfg(); wc.reloadIgnoringCache();
+    } });
+    Menu.buildFromTemplate(items).popup({ window: win });
+  });
+}
+
+// ---- Pantalla dividida ----
+const VOL_JS = v => `(function(v){window.__pv=v;if(!window.__pvT){window.__pvT=setInterval(function(){document.querySelectorAll('video,audio').forEach(function(m){try{if(Math.abs(m.volume-window.__pv)>0.01)m.volume=window.__pv}catch(_){}})},700)}})(${v})`;
+const PAUSE_JS = `(function(){document.querySelectorAll('video').forEach(function(v){if(!v.paused){v.__byPortal=1;v.pause()}})})()`;
+const RESUME_JS = `(function(){document.querySelectorAll('video').forEach(function(v){if(v.__byPortal){v.__byPortal=0;v.play().catch(function(){})}})})()`;
+const inFrames = (wc, code) => { try { for (const f of wc.mainFrame.framesInSubtree) f.executeJavaScript(code).catch(() => {}); } catch {} };
+const sendSplit = () => {
+  if (!barView || !panes.length) return;
+  barView.webContents.send('split-state', { active: activePane, full: paneFull, panes: panes.map(p => ({ name: p.name, muted: p.muted, vol: p.vol })) });
+};
+function setActive(i) {
+  if (i < 0 || i >= panes.length) return;
+  activePane = i; siteView = panes[i].view; siteUrl = panes[i].url; sendBar(); sendSplit();
+}
+function openSplit(layoutName, list) {
+  if (!win || !Array.isArray(list)) return;
+  list = list.filter(x => x && /^https?:\/\//i.test(x.url)).slice(0, 4);
+  if (list.length < 2) return;
+  if (!blockReady) { pendingSplit = [layoutName, list]; return; }
+  closeSite(false);
+  splitLayout = ['h', 'v', 'q'].includes(layoutName) ? layoutName : 'h';
+  if (list.length > 2 && splitLayout !== 'q') splitLayout = 'q';
+  blockedCount = 0; seen.clear(); landing = false;
+  list.forEach((it, i) => {
+    const view = new WebContentsView({ webPreferences: { partition: SITES, contextIsolation: true, sandbox: true, nodeIntegration: false } });
+    const wc = view.webContents, pane = { view, url: it.url, name: it.name || '', muted: i !== 0 ? false : false, vol: 100, born: Date.now() };
+    panes.push(pane); paneUrl.set(wc.id, it.url);
+    wc.setWindowOpenHandler(({ url: u }) => {
+      if (shieldFor(pane.url) && B.isAd(u, pane.url, allowSet())) { countBlock(); note('Ventana bloqueada', u); return { action: 'deny' }; }
+      if (/^https?:/.test(u) && same(u, pane.url)) setImmediate(() => wc.loadURL(u));
+      else if (shieldFor(pane.url)) { countBlock(); note('Ventana emergente bloqueada', u); }
+      return { action: 'deny' };
+    });
+    const guardNav = (e, u) => {
+      if (e.isMainFrame === false) return;
+      if (!/^https?:/.test(u)) { e.preventDefault(); return; }
+      if (!shieldFor(pane.url) || cfg.redirects === false) return;
+      if (Date.now() - pane.born < 12000 && !B.isAd(u, pane.url, allowSet())) { pane.url = wc.getURL() || pane.url; paneUrl.set(wc.id, pane.url); return; }
+      if (!B.allowNavigation(u, pane.url, wc.getURL(), allowSet())) { e.preventDefault(); countBlock(); note('Redirección bloqueada', u); }
+    };
+    wc.on('will-navigate', guardNav); wc.on('will-redirect', guardNav);
+    wc.on('did-navigate', () => { if (Date.now() - pane.born < 12000) { pane.url = wc.getURL() || pane.url; paneUrl.set(wc.id, pane.url); } });
+    wc.on('will-prevent-unload', e => e.preventDefault());
+    wc.on('focus', () => { const k = panes.indexOf(pane); if (k >= 0 && k !== activePane) setActive(k); });
+    ['did-navigate', 'did-navigate-in-page', 'did-start-loading', 'did-stop-loading'].forEach(ev => wc.on(ev, () => { if (panes[activePane] === pane) sendBar(); }));
+    // Pantalla completa de un video: se queda dentro de su panel (no toma toda la pantalla).
+    wc.on('did-frame-finish-load', () => { if (pane.vol !== 100) inFrames(wc, VOL_JS(pane.vol / 100)); });
+    hideMenu(wc, () => pane.url);
+    win.contentView.addChildView(view);
+    wc.loadURL(it.url);
+  });
+  win.contentView.addChildView(barView);
+  homeView.setVisible(false);
+  activePane = 0; paneFull = -1; siteView = panes[0].view; siteUrl = panes[0].url; siteName = 'Pantalla dividida';
+  layout(); win.setTitle('Portal — Pantalla dividida');
+  if (palette) barView.webContents.send('palette', palette);
+  sendBar(); sendSplit(); panes[0].view.webContents.focus();
+}
+let pendingSplit = null;
+ipcMain.on('open-split', (_e, layoutName, list) => openSplit(String(layoutName), list));
+ipcMain.on('pane', (_e, a, i, v) => {
+  const p = panes[i]; if (!p) return;
+  const wc = p.view.webContents;
+  if (a === 'select') { setActive(i); wc.focus(); }
+  else if (a === 'mute') { p.muted = !p.muted; wc.setAudioMuted(p.muted); sendSplit(); }
+  else if (a === 'vol') { p.vol = Math.max(0, Math.min(100, Math.round(+v || 0))); inFrames(wc, VOL_JS(p.vol / 100)); if (p.vol === 0 && !p.muted) { p.muted = true; wc.setAudioMuted(true); } else if (p.vol > 0 && p.muted) { p.muted = false; wc.setAudioMuted(false); } sendSplit(); }
+  else if (a === 'focus') {
+    paneFull = paneFull === i ? -1 : i;
+    panes.forEach((q, k) => { const w = q.view.webContents; if (paneFull < 0) { w.setAudioMuted(q.muted); inFrames(w, RESUME_JS); } else if (k !== paneFull) { w.setAudioMuted(true); inFrames(w, PAUSE_JS); } });
+    layout(); sendSplit();
+  }
+});
+
 // ---- IPC ----
 ipcMain.on('open-site', (_e, url, name) => openSite(String(url), String(name || '')));
 ipcMain.on('theme', (_e, t) => { nativeTheme.themeSource = ['light', 'dark'].includes(t) ? t : 'system'; });
@@ -188,7 +329,10 @@ ipcMain.on('bar', (_e, a) => {
     const u = lastNote.url; lastNote = null; barView.webContents.send('bar-note', null); w.loadURL(u);
   }
 });
-ipcMain.on('guard-script', e => { e.returnValue = !shieldOn() ? '' : B.guardScript(cfg.allow || []); });
+ipcMain.on('guard-script', e => {
+  const su = paneUrl.get(e.sender.id) || siteUrl;
+  e.returnValue = !shieldFor(su) ? '' : B.guardScript(cfg.allow || [], hideOf(su));
+});
 function toggleShield() {
   const k = siteKey(), off = new Set(cfg.off || []);
   if (off.has(k)) off.delete(k); else off.add(k);
@@ -247,9 +391,14 @@ ipcMain.on('palette-request', e => { if (palette) e.sender.send('palette', palet
 ipcMain.on('bar-ready', () => { if (palette) barView.webContents.send('palette', palette); sendBar(); });
 
 let ghostOn = false;
+const shieldFor = su => cfg.adblock !== false && !(cfg.off || []).includes(B.site(B.host(su)));
+const hideOf = su => (cfg.hide && cfg.hide[B.site(B.host(su))]) || [];
 function ours(d, cb) {
-  if (cfg.adblock === false || !shieldOn()) { note3(d, false); return cb({}); }
-  if (siteUrl && !(d.resourceType === 'mainFrame' && B.allowNavigation(d.url, siteUrl, siteUrl, allowSet())) && B.isAd(d.url, siteUrl, allowSet())) { note3(d, true); countBlock(); return cb({ cancel: true }); }
+  const su = (d.webContentsId && paneUrl.get(d.webContentsId)) || siteUrl;
+  if (cfg.adblock === false || !shieldFor(su)) { note3(d, false); return cb({}); }
+  // Lo que tú marcaste con "Ocultar este elemento" (marcos de otros sitios) no vuelve a cargar.
+  if (su && cfg.blockHosts && cfg.blockHosts.length && d.resourceType !== 'mainFrame' && cfg.blockHosts.includes(B.site(B.host(d.url))) && B.site(B.host(d.url)) !== B.site(B.host(su))) { note3(d, true); countBlock(); return cb({ cancel: true }); }
+  if (su && !(d.resourceType === 'mainFrame' && B.allowNavigation(d.url, su, su, allowSet())) && B.isAd(d.url, su, allowSet())) { note3(d, true); countBlock(); return cb({ cancel: true }); }
   if (blocker) return blocker.onBeforeRequest(d, r => { const b = !!(r && (r.cancel || r.redirectURL)); note3(d, b); if (b) countBlock(); cb(r); });
   note3(d, false); cb({});
 }
@@ -402,6 +551,7 @@ app.whenReady().then(async () => {
   await B.loadHosts();
   blockReady = true; global.__portalBlockReady = true;
   if (pendingOpen) { const [u, n] = pendingOpen; pendingOpen = null; openSite(u, n); }
+  if (pendingSplit) { const [l, a] = pendingSplit; pendingSplit = null; openSplit(l, a); }
   // Reglas extra de Ghostery (anuncios, rastreadores y molestias: avisos, capas y pop-ups). Se guardan en disco y siguen sirviendo sin internet.
   try {
     await loadEngine();
@@ -417,7 +567,7 @@ app.whenReady().then(async () => {
 });
 app.on('window-all-closed', () => app.quit());
 if (process.env.PORTAL_TEST) global.__portalReport = () => copyReport();
-if (process.env.PORTAL_TEST) global.__portal = { get win() { return win; }, get home() { return homeView; }, get bar() { return barView; }, get site() { return siteView; }, openSite, closeSite };
+if (process.env.PORTAL_TEST) global.__portal = { get win() { return win; }, get home() { return homeView; }, get bar() { return barView; }, get site() { return siteView; }, openSite, closeSite, openSplit, get panes() { return panes; }, PICK_JS, cfgRef: () => cfg };
 if (process.env.PORTAL_TEST) {
   global.__portalState = () => ({ ready: blockReady, ghost: !!blocker, blocked: blockedCount });
   if (process.env.PORTAL_DRIVER) app.whenReady().then(() => require(process.env.PORTAL_DRIVER));

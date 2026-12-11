@@ -12,6 +12,13 @@ button.home:hover{background:var(--acc)}
 svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 #t{flex:1;min-width:0;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted);padding:0 8px}
 #t b{color:var(--text);font-weight:560}
+#sp{flex:1;min-width:0;display:flex;gap:10px;align-items:center;justify-content:center;overflow:hidden}
+#sp[hidden]{display:none}
+.pn{display:flex;align-items:center;gap:4px;padding:3px 6px 3px 3px;border-radius:12px;border:1px solid transparent}
+.pn.on{background:var(--soft);border-color:var(--acc)}
+.pn button{width:28px;height:28px;border-radius:9px}.pn .num{font-weight:650;font-size:13px}
+.pn input[type=range]{width:64px;accent-color:var(--acc);cursor:pointer}
+.pn .mu.m{color:#d64545}
 button#shield{width:auto;min-width:34px;padding:0 8px;gap:5px;display:flex;align-items:center}#bn{font-size:12.5px;font-weight:600}
 button#shield.off{opacity:.55}button#shield.off .ok{display:none}
 #t.note{color:var(--acc);font-weight:560;cursor:pointer}
@@ -23,6 +30,7 @@ button#shield.off{opacity:.55}button#shield.off .ok{display:none}
 <button id="fwd" title="Adelante"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
 <button id="reload" title="Recargar"><svg viewBox="0 0 24 24"><path d="M19 8a7.5 7.5 0 1 0 1.2 5M19 4v4h-4"/></svg></button>
 <div id="t"></div>
+<div id="sp" hidden></div>
 <button id="shield" title="Bloqueo activo"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.500-7-10V6z"/><path d="M9 12l2 2 4-4" class="ok"/></svg><span id="bn"></span></button>
 <button id="cast" title="Transmitir a otra pantalla"><svg viewBox="0 0 24 24"><path d="M4 8V6.5A1.5 1.5 0 0 1 5.5 5h13A1.5 1.5 0 0 1 20 6.5v11a1.5 1.5 0 0 1-1.5 1.5H14M4 12a8 8 0 0 1 8 8M4 16a4 4 0 0 1 4 4"/><circle cx="4.6" cy="19.4" r=".9" fill="currentColor"/></svg></button>
 <button id="full" title="Pantalla completa"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>

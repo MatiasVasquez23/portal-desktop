@@ -257,9 +257,10 @@ function topBar() {
   t.innerHTML = `<div class="brand"><div class="logo">${ico('ring')}</div><span>Portal</span></div>
   <label class="search">${ico('search')}<input id="q" placeholder="Ir a una página" autocomplete="off" spellcheck="false"></label>
   <div class="sp"></div><span id="clock"></span>
+  <button class="btn ${narrow ? 'ic' : ''}" id="bD" title="Pantalla dividida" aria-label="Pantalla dividida"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.500"/><path d="M12 4v16"/></svg>${narrow ? '' : '<span>Dividir pantalla</span>'}</button>
   <button class="btn ${narrow ? 'ic' : ''}" id="bC" title="Personalizar" aria-label="Personalizar">${ico('sliders')}${narrow ? '' : '<span>Personalizar</span>'}</button>
   <button class="btn ${narrow ? 'ic' : ''}" id="bS" title="Ajustes" aria-label="Ajustes">${ico('gear')}${narrow ? '' : '<span>Ajustes</span>'}</button>`;
-  $('#bC').onclick = openCustomize; $('#bS').onclick = openSettings;
+  $('#bD').onclick = openSplitDialog; $('#bC').onclick = openCustomize; $('#bS').onclick = openSettings;
   $('#q').addEventListener('keydown', e => { if (e.key === 'Enter') { const u = norm(e.target.value); if (u) { e.target.value = ''; openSite(u, nameOf(u)); } else toast('Escribe una dirección, por ejemplo kick.com'); } else if (e.key === 'ArrowDown') { e.preventDefault(); e.target.blur(); const t = document.querySelector('.tile.on'); if (t) t.focus({ preventScroll: true }); } });
   tickClock();
 }
@@ -303,6 +304,31 @@ function ask(title, text, { input = false, value = '', ok = 'Aceptar', danger = 
     m.onmousedown = e => { if (e.target === m) closeModal(null); };
     if (input) { const i = $('#mi'); i.focus(); i.select(); i.onkeydown = e => { if (e.key === 'Enter') done(); }; } else $('#mo').focus();
   });
+}
+// ---------- pantalla dividida ----------
+function openSplitDialog() {
+  if (!sites.length) { toast('Primero agrega sitios a la lista'); return; }
+  let st = {}; try { st = JSON.parse(localStorage.getItem('split') || '{}'); } catch {}
+  let lay = ['h', 'v', 'q'].includes(st.lay) ? st.lay : 'h', pick = Array.isArray(st.pick) ? st.pick : [];
+  const m = $('#modal'); m.hidden = false;
+  const draw = () => {
+    const n = lay === 'q' ? 4 : 2;
+    const opt = i => sites.map((s, k) => `<option value="${k}"${(pick[i] != null ? pick[i] : i % sites.length) === k ? ' selected' : ''}>${esc(s.name || nameOf(s.url))}</option>`).join('');
+    m.innerHTML = `<div class="dlg" style="width:min(460px,92vw)"><h2>Pantalla dividida</h2><p>Mira varios sitios a la vez. Cada panel tiene su volumen y su silencio.</p>
+      <div class="bt" style="justify-content:flex-start;gap:8px;margin:0 0 12px"><button class="btn ${lay === 'h' ? 'primary' : ''}" data-l="h">2 lado a lado</button><button class="btn ${lay === 'v' ? 'primary' : ''}" data-l="v">2 arriba y abajo</button><button class="btn ${lay === 'q' ? 'primary' : ''}" data-l="q">4 paneles</button></div>
+      ${Array.from({ length: n }, (_, i) => `<label style="display:flex;gap:10px;align-items:center;margin:8px 0"><span style="width:62px">Panel ${i + 1}</span><select data-p="${i}" style="flex:1;padding:9px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text);font:inherit">${opt(i)}</select></label>`).join('')}
+      <div class="bt"><button class="btn" id="sn">Cancelar</button><button class="btn primary" id="so">Abrir</button></div></div>`;
+    m.querySelectorAll('[data-l]').forEach(b => b.onclick = () => { m.querySelectorAll('select').forEach(s => { pick[+s.dataset.p] = +s.value; }); lay = b.dataset.l; draw(); });
+    $('#sn').onclick = () => closeModal(null);
+    $('#so').onclick = () => {
+      m.querySelectorAll('select').forEach(s => { pick[+s.dataset.p] = +s.value; });
+      const list = Array.from({ length: n }, (_, i) => sites[pick[i]]).filter(Boolean).map(s => ({ url: s.url, name: s.name || nameOf(s.url) }));
+      try { localStorage.setItem('split', JSON.stringify({ lay, pick })); } catch {}
+      closeModal(null); window.portal.openSplit(lay, list);
+    };
+  };
+  m.onmousedown = e => { if (e.target === m) closeModal(null); };
+  draw();
 }
 function closeModal(v) { $('#modal').hidden = true; $('#modal').innerHTML = ''; if (modalRes) { const r = modalRes; modalRes = null; r(v); } }
 

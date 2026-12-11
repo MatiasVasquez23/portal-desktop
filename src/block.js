@@ -8,6 +8,10 @@ const LOGIN = ['accounts.google.com', 'appleid.apple.com', 'login.microsoftonlin
 // Verificaciones "no soy un robot": jamás se tocan, si no la página queda pegada.
 const SAFE = ['challenges.cloudflare.com', 'hcaptcha.com', 'newassets.hcaptcha.com', 'www.recaptcha.net', 'recaptcha.net'];
 
+// Chats incrustados de terceros: en páginas de video suelen ser un chat falso lleno de spam y enlaces a virus.
+const CHAT_WIDGETS = new Set(['chatango.com', 'cbox.ws', 'tlk.io', 'minnit.chat', 'chatroll.com', 'chatbro.com', 'chatovod.com', 'gabbly.com',
+  'xat.com', 'chatzy.com', '123flashchat.com', 'chatstep.com', 'chatwing.com', 'chat-widget.com', 'rumbletalk.com', 'rumbletalk.net', 'shoutbox.com']);
+
 const AD_PATH = /(\/(ads?|adserver|adserve|adsystem|adframe|advert|adverts|advertising|popunder|popads|pop-under|banners?|sponsor|sponsored|prebid|adx|admanager|adtag)(\/|\.|\?)|[/._-](popunder|popads|adsbygoogle|adservice|ad-?manager|pagead|admob)[/._-]?|\/(pop|push|onclick|clickunder)[a-z0-9_-]*\.js)/i;
 
 let hosts = new Set(), loaded = false, onReady = [];
@@ -41,7 +45,7 @@ function isAd(url, pageUrl, allowed) {
   if (url.startsWith('https://www.google.com/recaptcha/') || url.startsWith('https://www.gstatic.com/recaptcha/')) return false;
   if (allowed && inSet(allowed, h)) return false;
   if (pageUrl && site(h) === site(host(pageUrl))) return false;
-  if (inSet(hosts, h)) return true;
+  if (inSet(hosts, h) || inSet(CHAT_WIDGETS, h)) return true;
   const rest = url.slice(url.indexOf('://') + 3 + h.length);
   return AD_PATH.test(rest);
 }
@@ -64,12 +68,22 @@ const COSMETIC = 'ins.adsbygoogle,.adsbygoogle,[id^=google_ads],[id^=div-gpt-ad]
   + 'amp-ad,amp-sticky-ad,[id^=taboola],[class*=taboola],[id^=outbrain],.OUTBRAIN,[class*=popunder],'
   + '[id*=pop-under],[class*=sticky-ad],'
   + '#adbanner,#AdBanner,.banner-ads,.ads-container,.ad-leaderboard,.ad-unit,.ad_unit,.ad-box,.adbox,'
+  + 'iframe[src*=chatango],iframe[src*=cbox\\.ws],iframe[src*="tlk.io"],iframe[src*=minnit],iframe[src*=chatroll],iframe[src*=chatbro],iframe[src*=rumbletalk],'
   + 'iframe[src*=adnxs],iframe[src*=adsco],iframe[src*=juicyads],iframe[src*=clickadu],iframe[src*=hilltopads]';
 const cosmeticJs = '(function(){if(document.getElementById("webtv-css"))return;var s=document.createElement("style");s.id="webtv-css";'
   + 's.textContent=' + JSON.stringify(COSMETIC + '{display:none!important}') + ';document.documentElement.appendChild(s)})();';
 
-function guardScript(allowedList) {
-  return GUARD + '(' + JSON.stringify([...LOGIN, ...(allowedList || [])]) + ');' + cosmeticJs;
+// Columnas laterales de otro sitio (chats falsos, paneles de publicidad): marcos ajenos, altos y angostos, que no son un reproductor.
+const SIDE_PANEL_JS = '(function(){var SAFE=/challenges\\.cloudflare|recaptcha|hcaptcha|youtube|vimeo|twitch|kick\\.com|dailymotion|player|embed|live_chat/i;function site(h){var p=(h||"").split("."),n=p.length;if(n<=2)return h;var k=(p[n-1].length==2&&/^(com|co|net|org|gob|edu|gov)$/.test(p[n-2]))?3:2;return p.slice(n-k).join(".")}'
+  + 'function scan(){if(document.hidden||document.fullscreenElement)return;var f=document.querySelectorAll("iframe[src]");for(var i=0;i<f.length;i++){var e=f[i];if(e.__wtvSide)continue;var a=document.createElement("a");a.href=e.src;'
+  + 'if(!a.hostname||site(a.hostname)==site(location.hostname)||SAFE.test(e.src))continue;var r=e.getBoundingClientRect();var vw=innerWidth,vh=innerHeight;'
+  + 'if(r.height>=vh*0.5&&r.width>=vw*0.12&&r.width<=vw*0.4&&r.height/r.width>=1.2&&r.right>vw*0.5){e.__wtvSide=1;e.style.setProperty("display","none","important")}}}'
+  + '[1500,4000,8000,15000].forEach(function(ms){setTimeout(scan,ms)});setInterval(scan,20000)})();';
+const cssOf = list => (list && list.length ? list.join(',') + '{display:none!important}' : '');
+const hideJs = list => !cssOf(list) ? '' : '(function(){var s=document.createElement("style");s.id="webtv-hide";s.textContent=' + JSON.stringify(cssOf(list)) + ';document.documentElement.appendChild(s)})();';
+
+function guardScript(allowedList, hideList) {
+  return GUARD + '(' + JSON.stringify([...LOGIN, ...(allowedList || [])]) + ');' + cosmeticJs + SIDE_PANEL_JS + hideJs(hideList);
 }
 
-module.exports = { loadHosts, whenReady, isAd, allowNavigation, guardScript, host, site, sameSite, LOGIN };
+module.exports = { cssOf, CHAT_WIDGETS, loadHosts, whenReady, isAd, allowNavigation, guardScript, host, site, sameSite, LOGIN };
