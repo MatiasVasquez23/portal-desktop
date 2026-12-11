@@ -362,6 +362,34 @@ function cleanLeftovers() {
   } catch {}
 }
 
+
+// ---- reglas de bloqueo (Ghostery) ----
+const ENGINE_FILE = () => path.join(app.getPath('userData'), 'ghostery-full.bin');
+// Nunca se bloquea la verificación "no soy un robot": si se bloquea, la página queda pegada.
+const KEEP_OPEN = ['@@||challenges.cloudflare.com^', '@@||cloudflare.com/cdn-cgi/challenge-platform/', '@@/cdn-cgi/challenge-platform/', '@@||hcaptcha.com^', '@@||newassets.hcaptcha.com^', '@@||google.com/recaptcha/', '@@||gstatic.com/recaptcha/'];
+function seal(b) { b.updateFromDiff({ added: KEEP_OPEN, removed: [] }); return b; }
+async function loadEngine() {
+  const file = ENGINE_FILE();
+  const nb = await ElectronBlocker.fromPrebuiltFull(fetch, { path: file, read: fs.promises.readFile, write: fs.promises.writeFile });
+  swapEngine(seal(nb));
+}
+function swapEngine(nb) {
+  const ses = session.fromPartition(SITES);
+  if (blocker && ghostOn) { try { blocker.disableBlockingInSession(ses); } catch {} ghostOn = false; }
+  blocker = nb;
+  applyBlock();
+}
+async function refreshEngine() {
+  const file = ENGINE_FILE();
+  let age = Infinity;
+  try { age = Date.now() - fs.statSync(file).mtimeMs; } catch {}
+  if (blocker && age < 2 * 24 * 3600 * 1000) return;
+  const nb = seal(await ElectronBlocker.fromPrebuiltFull(fetch));
+  await fs.promises.writeFile(file, Buffer.from(nb.serialize()));
+  swapEngine(nb);
+  console.log('Reglas de bloqueo renovadas');
+}
+
 // ---- arranque ----
 app.setName('Portal');
 // Se presenta con la identidad real del motor (Chrome de verdad), solo sin el nombre de la app: así no se contradice con lo que el navegador informa por dentro.
@@ -374,15 +402,14 @@ app.whenReady().then(async () => {
   await B.loadHosts();
   blockReady = true; global.__portalBlockReady = true;
   if (pendingOpen) { const [u, n] = pendingOpen; pendingOpen = null; openSite(u, n); }
-  // Reglas extra de Ghostery (bloqueo fino y limpieza visual): se guardan en disco para que sigan sirviendo sin internet.
+  // Reglas extra de Ghostery (anuncios, rastreadores y molestias: avisos, capas y pop-ups). Se guardan en disco y siguen sirviendo sin internet.
   try {
-    const cache = path.join(app.getPath('userData'), 'ghostery-engine.bin');
-    blocker = await ElectronBlocker.fromPrebuiltAdsAndTracking(fetch, { path: cache, read: fs.promises.readFile, write: fs.promises.writeFile });
-    // Nunca se bloquea la verificación "no soy un robot" de Cloudflare: si se bloquea, la página queda pegada.
-    blocker.updateFromDiff({ added: ['@@||challenges.cloudflare.com^', '@@||cloudflare.com/cdn-cgi/challenge-platform/', '@@/cdn-cgi/challenge-platform/', '@@||hcaptcha.com^', '@@||newassets.hcaptcha.com^', '@@||google.com/recaptcha/', '@@||gstatic.com/recaptcha/'], removed: [] });
-    applyBlock();
+    await loadEngine();
     console.log('Bloqueador activo');
   } catch (e) { console.error('Reglas extra no disponibles (queda la lista de dominios):', e.message); }
+  // Las reglas se renuevan solas: si las guardadas tienen más de 2 días, se bajan unas nuevas en segundo plano y se cambian sin reiniciar.
+  setTimeout(() => refreshEngine().catch(() => {}), 45000);
+  setInterval(() => refreshEngine().catch(() => {}), 6 * 3600 * 1000);
   cleanLeftovers();
   setTimeout(() => checkUpdate(false), 6000);
   setInterval(() => checkUpdate(false), 4 * 3600 * 1000);
@@ -391,3 +418,7 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => app.quit());
 if (process.env.PORTAL_TEST) global.__portalReport = () => copyReport();
 if (process.env.PORTAL_TEST) global.__portal = { get win() { return win; }, get home() { return homeView; }, get bar() { return barView; }, get site() { return siteView; }, openSite, closeSite };
+if (process.env.PORTAL_TEST) {
+  global.__portalState = () => ({ ready: blockReady, ghost: !!blocker, blocked: blockedCount });
+  if (process.env.PORTAL_DRIVER) app.whenReady().then(() => require(process.env.PORTAL_DRIVER));
+}
