@@ -26,6 +26,8 @@ const hostListed = h => { while (h && h.includes('.')) { if (hasFp(hosts, fp(h))
 // Dominios que la app aprendió sola al ver un anuncio o pop-up (se guardan en el disco del equipo).
 let learned = new Set();
 const setLearned = arr => { learned = new Set(arr || []); };
+let shared = new Set();   // lo que aprendieron los otros aparatos
+const setShared = arr => { shared = new Set(arr || []); };
 const NO_LEARN = /(^|\.)(google\.com|gstatic\.com|googleapis\.com|googlevideo\.com|youtube\.com|ytimg\.com|cloudflare\.com|cloudflare\.net|cloudfront\.net|akamaized\.net|jwplayer\.com|jwpcdn\.com|jsdelivr\.net|cdnjs\.com|unpkg\.com|github\.com|githubusercontent\.com|twitch\.tv|ttvnw\.net|jtvnw\.net|kick\.com|vimeo\.com|vimeocdn\.com|facebook\.com|fbcdn\.net|instagram\.com|twitter\.com|x\.com|twimg\.com|whatsapp\.com|wa\.me|t\.me|telegram\.org|apple\.com|microsoft\.com|amazon\.com|amazonaws\.com|media-amazon\.com|imdb\.com|themoviedb\.org|tmdb\.org|netflix\.com|hcaptcha\.com|recaptcha\.net|bootstrapcdn\.com|fontawesome\.com|supabase\.co|discord\.com|discordapp\.com|paypal\.com|stripe\.com|spotify\.com|reddit\.com|wikipedia\.org|dailymotion\.com|fastly\.net|akamaihd\.net|b-cdn\.net|bunnycdn\.com)$/;
 /** ¿Se puede aprender este dominio como publicidad? Nunca el sitio mismo, inicios de sesión, verificaciones ni servicios conocidos. */
 function canLearn(h, pageUrl, allowed) {
@@ -34,8 +36,9 @@ function canLearn(h, pageUrl, allowed) {
   if (NO_LEARN.test(site(h)) || isSafe(h) || LOGIN.includes(h)) return false;
   if (pageUrl && site(h) === site(host(pageUrl))) return false;
   if (allowed && inSet(allowed, h)) return false;
-  return !hostListed(h) && !inSet(learned, h);
+  return !hostListed(h) && !inSet(learned, h) && !inSet(shared, h);
 }
+const NO_LEARN_TEST = h => NO_LEARN.test(site((h || '').toLowerCase()));
 function learn(h) { h = site((h || '').toLowerCase()); if (!h) return false; if (learned.size > 20000) return false; learned.add(h); return true; }
 const learnedList = () => [...learned];
 function loadHosts() {
@@ -70,7 +73,7 @@ function isAd(url, pageUrl, allowed, rtype) {
   if (pageUrl && site(h) === site(host(pageUrl))) return false;
   if (hostListed(h) || inSet(CHAT_WIDGETS, h)) return true;
   // Lo aprendido solo corta lo que no se ve (scripts, marcos, avisos, redirecciones), nunca imágenes ni video.
-  if (learned.size && !/^(image|media|font|stylesheet)$/.test(rtype || '') && inSet(learned, h)) return true;
+  if ((learned.size || shared.size) && !/^(image|media|font|stylesheet)$/.test(rtype || '') && (inSet(learned, h) || inSet(shared, h))) return true;
   const rest = url.slice(url.indexOf('://') + 3 + h.length);
   return AD_PATH.test(rest);
 }
@@ -108,8 +111,9 @@ const SIDE_PANEL_JS = '(function(){var SAFE=/challenges\\.cloudflare|recaptcha|h
 // Anuncio flotante dentro del reproductor ("UNMUTE" + cerrar + mensaje): se detecta por su forma, sin depender del dominio.
 // Un reproductor normal tiene "unmute" pero no un cuadro con botón de cerrar; el video grande de la página nunca se toca.
 const REPORT_JS = '(function(){if(window.__wtvR)return;window.__wtvL=[];function site(h){var p=(h||"").split("."),n=p.length;if(n<=2)return h;var k=(p[n-1].length==2&&/^(com|co|net|org|gob|edu|gov)$/.test(p[n-2]))?3:2;return p.slice(n-k).join(".")}'
+  + 'window.__wtvP=function(h){try{if(!h||window.__wtvL.indexOf(h)>=0||window.__wtvL.length>=30)return;window.__wtvL.push(h);if(window.PortalLearn)window.PortalLearn.h(h)}catch(x){}};'
   + 'window.__wtvR=function(e){try{var me=site(location.hostname),q=e.querySelectorAll?[].slice.call(e.querySelectorAll("iframe[src],a[href],img[src],script[src],video[src],source[src]")):[];if(e.tagName==="IFRAME")q.push(e);'
-  + 'q.forEach(function(x){var u=x.src||x.href,a=document.createElement("a");a.href=u;var h=a.hostname;if(h&&site(h)!==me&&window.__wtvL.indexOf(h)<0&&window.__wtvL.length<30)window.__wtvL.push(h)})}catch(x){}}})();';
+  + 'q.forEach(function(x){var u=x.src||x.href,a=document.createElement("a");a.href=u;var h=a.hostname;if(h&&site(h)!==me)window.__wtvP(h)})}catch(x){}}})();';
 const FLOAT_AD_JS = '(function(){var CLOSE="[aria-label*=lose i],[class*=close i],[id*=close i],[title*=lose i],[aria-label*=errar i]";'
   + 'function vis(e){var r=e.getBoundingClientRect();return r.width>0&&r.height>0}'
   + 'function bigVideo(e){var v=e.querySelectorAll("video");for(var i=0;i<v.length;i++){var r=v[i].getBoundingClientRect();if(r.width*r.height>innerWidth*innerHeight*0.3)return true}return false}'
@@ -136,4 +140,4 @@ function guardScript(allowedList, hideList) {
 
 function frameScript() { return REPORT_JS + FLOAT_AD_JS; }
 function extraScript() { return REPORT_JS + SIDE_PANEL_JS + FLOAT_AD_JS; }
-module.exports = { canLearn, learn, setLearned, learnedList, extraScript, frameScript, cssOf, CHAT_WIDGETS, loadHosts, whenReady, isAd, allowNavigation, guardScript, host, site, sameSite, LOGIN };
+module.exports = { NO_LEARN_TEST, setShared, canLearn, learn, setLearned, learnedList, extraScript, frameScript, cssOf, CHAT_WIDGETS, loadHosts, whenReady, isAd, allowNavigation, guardScript, host, site, sameSite, LOGIN };

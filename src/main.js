@@ -18,7 +18,7 @@ let blocker = null, siteUrl = '', pendingOpen = null, palette = null, fsBySite =
 // ---- ajustes del escritorio (bloqueo, tamaño de ventana) ----
 const cfgFile = () => path.join(app.getPath('userData'), 'desktop.json');
 let cfg = {};
-function loadCfg() { try { cfg = JSON.parse(fs.readFileSync(cfgFile(), 'utf8')); } catch { cfg = {}; } B.setLearned(cfg.learned); }
+function loadCfg() { try { cfg = JSON.parse(fs.readFileSync(cfgFile(), 'utf8')); } catch { cfg = {}; } B.setLearned(cfg.learned); if (cfg.learnShare !== false) B.setShared(cfg.learnedShared); }
 function saveCfg() { try { fs.writeFileSync(cfgFile(), JSON.stringify(cfg)); } catch {} }
 
 const prefs = (extra = {}) => ({ preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, ...extra });
@@ -207,6 +207,29 @@ function learnHost(h, why, pageUrl) {
   cfg.learned = B.learnedList();
   clearTimeout(learnTimer); learnTimer = setTimeout(saveCfg, 1500);
   note('Anuncio aprendido (' + why + ')', 'https://' + h);
+  shareLearned(B.site(h));
+}
+
+// Lo que aprende este equipo se manda a la base compartida y se reciben los dominios de los demás aparatos (celular, tele).
+const LEARN_API = 'https://arnkorlffgghzwfqegts.supabase.co/functions/v1/portal?learned=1';
+function deviceId() { if (!cfg.deviceId) { cfg.deviceId = require('crypto').randomUUID(); saveCfg(); } return cfg.deviceId; }
+async function postLearned(list) {
+  const r = await fetch(LEARN_API, { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': 'PortalDesktop' }, body: JSON.stringify({ id: deviceId(), domains: list.slice(0, 20) }) });
+  if (![200, 400, 429].includes(r.status)) throw new Error('HTTP ' + r.status);
+}
+async function shareLearned(d) {
+  if (cfg.learnShare === false || !app.isPackaged && !process.env.PORTAL_TEST) return;
+  try { await postLearned([d]); } catch { cfg.learnedOut = [...new Set([...(cfg.learnedOut || []), d])].slice(-200); saveCfg(); }
+}
+async function syncLearned() {
+  if (cfg.learnShare === false || !app.isPackaged && !process.env.PORTAL_TEST) return;
+  try {
+    if ((cfg.learnedOut || []).length) { await postLearned(cfg.learnedOut); cfg.learnedOut = []; }
+    const r = await fetch(LEARN_API + '&t=' + Date.now(), { headers: { 'User-Agent': 'PortalDesktop' } });
+    if (!r.ok) return;
+    const j = await r.json();
+    if (Array.isArray(j.domains)) { cfg.learnedShared = j.domains.filter(x => typeof x === 'string' && x.length < 100 && !B.NO_LEARN_TEST(x)).slice(0, 20000); B.setShared(cfg.learnedShared); saveCfg(); }
+  } catch {}
 }
 ipcMain.on('learn', (e, arr, why) => {
   if (!Array.isArray(arr)) return;
@@ -365,6 +388,7 @@ function shieldMenu() {
     { label: on ? `Bloqueo activo en ${siteKey()} (${blockedCount} bloqueados)` : `Bloqueo apagado en ${siteKey()}`, enabled: false },
     { label: on ? 'Apagar el bloqueo en este sitio' : 'Encender el bloqueo en este sitio', click: toggleShield },
     { label: `Dominios aprendidos solos: ${(cfg.learned || []).length}`, enabled: false },
+    { label: cfg.learnShare === false ? 'Compartir lo aprendido con mis otros aparatos: apagado' : 'Compartir lo aprendido con mis otros aparatos: encendido', click: () => { cfg.learnShare = cfg.learnShare === false; B.setShared(cfg.learnShare === false ? [] : cfg.learnedShared); saveCfg(); if (cfg.learnShare !== false) syncLearned(); } },
     { label: 'Olvidar todo lo aprendido', enabled: (cfg.learned || []).length > 0, click: () => { cfg.learned = []; B.setLearned([]); saveCfg(); } },
     { type: 'separator' },
     { label: 'Copiar informe de este sitio (para revisar la publicidad)', click: copyReport }
@@ -582,6 +606,7 @@ app.whenReady().then(async () => {
   setTimeout(() => refreshEngine().catch(() => {}), 45000);
   setInterval(() => refreshEngine().catch(() => {}), 6 * 3600 * 1000);
   cleanLeftovers();
+  setTimeout(syncLearned, 8000); setInterval(syncLearned, 3 * 3600 * 1000);
   setTimeout(() => checkUpdate(false), 6000);
   setInterval(() => checkUpdate(false), 4 * 3600 * 1000);
   app.on('activate', () => { if (!win) createWindow(); });
