@@ -59,6 +59,17 @@ struct WebRepresentable: UIViewRepresentable {
         // Marcos dentro de la página (reproductores, anuncios): también se vigilan. Android no puede hacerlo; aquí sí.
         uc.addUserScript(WKUserScript(source: Scripts.shim + "if(window.top!==window){" + Scripts.frameGuard + Scripts.frame + "\n}", injectionTime: .atDocumentStart, forMainFrameOnly: false))
         uc.add(context.coordinator, name: "learn")
+        uc.add(context.coordinator, name: "hide")
+        // Cajas de publicidad que ya se quitaron en este sitio: se esconden desde el primer instante.
+        if let h = URL(string: start)?.host {
+            let sel = UserDefaults.standard.stringArray(forKey: "hide:" + Blocker.site(h.lowercased())) ?? []
+            if !sel.isEmpty, let data = try? JSONEncoder().encode(sel.joined(separator: ",") + "{display:none!important}"),
+               let lit = String(data: data, encoding: .utf8) {
+                let js = "(function(){var go=function(){var s=document.createElement('style');s.id='webtv-hide';s.textContent=" + lit
+                    + ";document.documentElement.appendChild(s)};if(document.documentElement){go();return}var mo=new MutationObserver(function(){if(document.documentElement){mo.disconnect();go()}});mo.observe(document,{childList:true})})();"
+                uc.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            }
+        }
         for l in Blocker.shared.ruleLists { uc.add(l) }
 
         let w = WKWebView(frame: .zero, configuration: cfg)
@@ -83,6 +94,7 @@ struct WebRepresentable: UIViewRepresentable {
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
         if let o = coordinator.observer { NotificationCenter.default.removeObserver(o) }
         uiView.configuration.userContentController.removeScriptMessageHandler(forName: "learn")
+        uiView.configuration.userContentController.removeScriptMessageHandler(forName: "hide")
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
@@ -114,7 +126,15 @@ struct WebRepresentable: UIViewRepresentable {
         }
 
         func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.name == "learn", let h = message.body as? String else { return }
+            guard let h = message.body as? String else { return }
+            if message.name == "hide" {
+                guard h.count < 200, !h.contains("\n"), let host = pageHost else { return }
+                let key = "hide:" + Blocker.site(host)
+                var cur = UserDefaults.standard.stringArray(forKey: key) ?? []
+                if cur.count < 60 && !cur.contains(h) { cur.append(h); UserDefaults.standard.set(cur, forKey: key) }
+                return
+            }
+            guard message.name == "learn" else { return }
             Blocker.shared.learn(host: h, pageHost: pageHost)
         }
 

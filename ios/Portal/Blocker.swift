@@ -10,6 +10,17 @@ final class Blocker {
     private var hosts: [UInt64] = []
     private var learned = Set<String>()
     private var shared = Set<String>()
+    private var labels = Set<String>()   // nombres largos de dominios aprendidos: sus gemelos (.com/.net/.top…) también caen
+
+    private static func label(_ h: String) -> String { site(h).split(separator: ".").first.map(String.init) ?? "" }
+
+    private func rebuildLabels() {
+        var l = Set<String>()
+        for d in learned.union(shared) { let x = Blocker.label(d); if x.count >= 8 && x.contains(where: { $0.isLetter }) { l.insert(x) } }
+        labels = l
+    }
+
+    private func labelHit(_ h: String) -> Bool { !labels.isEmpty && labels.contains(Blocker.label(h)) && Blocker.canLearn(h) }
     private let lock = NSLock()
     private(set) var ruleLists: [WKContentRuleList] = []
 
@@ -86,7 +97,7 @@ final class Blocker {
         if let p = pageHost, Blocker.site(p) == Blocker.site(h) { return false }
         if Blocker.login.contains(h) { return false }
         lock.lock(); defer { lock.unlock() }
-        return inList(h) || inSet(learned, h) || inSet(shared, h)
+        return inList(h) || inSet(learned, h) || inSet(shared, h) || labelHit(h)
     }
 
     // MARK: Aprendizaje
@@ -96,6 +107,7 @@ final class Blocker {
         lock.lock()
         learned = Set(d.stringArray(forKey: "learned") ?? [])
         shared = d.bool(forKey: "learnShareOff") ? [] : Set(d.stringArray(forKey: "learnedShared") ?? [])
+        rebuildLabels()
         lock.unlock()
     }
 
@@ -106,15 +118,16 @@ final class Blocker {
         if let p = pageHost, Blocker.site(p) == Blocker.site(h) { return }
         let s = Blocker.site(h)
         lock.lock()
-        if inList(s) || inSet(learned, s) || inSet(shared, s) || Blocker.login.contains(h) || learned.count >= 20000 { lock.unlock(); return }
+        if inList(s) || inSet(learned, s) || inSet(shared, s) || labelHit(s) || Blocker.login.contains(h) || learned.count >= 20000 { lock.unlock(); return }
         learned.insert(s)
+        rebuildLabels()
         UserDefaults.standard.set(Array(learned), forKey: "learned")
         lock.unlock()
         post([s])
     }
 
     func forgetLearned() {
-        lock.lock(); learned = []; UserDefaults.standard.removeObject(forKey: "learned"); lock.unlock()
+        lock.lock(); learned = []; UserDefaults.standard.removeObject(forKey: "learned"); rebuildLabels(); lock.unlock()
     }
 
     var sharing: Bool {
