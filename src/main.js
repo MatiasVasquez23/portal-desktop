@@ -18,7 +18,7 @@ let blocker = null, siteUrl = '', pendingOpen = null, palette = null, fsBySite =
 // ---- ajustes del escritorio (bloqueo, tamaño de ventana) ----
 const cfgFile = () => path.join(app.getPath('userData'), 'desktop.json');
 let cfg = {};
-function loadCfg() { try { cfg = JSON.parse(fs.readFileSync(cfgFile(), 'utf8')); } catch { cfg = {}; } }
+function loadCfg() { try { cfg = JSON.parse(fs.readFileSync(cfgFile(), 'utf8')); } catch { cfg = {}; } B.setLearned(cfg.learned); }
 function saveCfg() { try { fs.writeFileSync(cfgFile(), JSON.stringify(cfg)); } catch {} }
 
 const prefs = (extra = {}) => ({ preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, ...extra });
@@ -104,7 +104,7 @@ function openSite(url, name) {
   wc.setWindowOpenHandler(({ url: u }) => {
     if (shieldOn() && B.isAd(u, siteUrl, allowSet())) { countBlock(); note('Ventana bloqueada', u); return { action: 'deny' }; }
     if (/^https?:/.test(u) && same(u, url)) setImmediate(() => wc.loadURL(u));
-    else if (shieldOn()) { countBlock(); note('Ventana emergente bloqueada', u); }
+    else if (shieldOn()) { countBlock(); note('Ventana emergente bloqueada', u); learnHost(B.host(u), 'ventana', siteUrl); }
     return { action: 'deny' };
   });
   // La página no puede saltar a otro sitio por su cuenta (redirecciones de publicidad): solo mismo sitio, inicio de sesión o dominios permitidos.
@@ -114,7 +114,7 @@ function openSite(url, name) {
     if (!shieldOn() || cfg.redirects === false) return;
     // Al abrir el sitio, lo que él mismo decida (cambio de dominio, www, país) se respeta, salvo que sea publicidad conocida.
     if (landing && !B.isAd(u, siteUrl, allowSet())) return;
-    if (!B.allowNavigation(u, siteUrl, wc.getURL(), allowSet())) { e.preventDefault(); countBlock(); note('Redirección bloqueada', u); }
+    if (!B.allowNavigation(u, siteUrl, wc.getURL(), allowSet())) { e.preventDefault(); countBlock(); note('Redirección bloqueada', u); learnHost(B.host(u), 'redirección', siteUrl); }
   };
   wc.on('did-navigate', () => { if (landing) siteUrl = wc.getURL() || siteUrl; });
   wc.on('did-finish-load', () => { clearTimeout(landTimer); landTimer = setTimeout(() => { landing = false; }, 2500); });
@@ -197,6 +197,24 @@ function buildMenu() {
 }
 
 
+
+// ---- Aprendizaje: cada anuncio, pop-up o redirección que se cuela deja su dominio bloqueado para siempre ----
+let learnTimer = null;
+function learnHost(h, why, pageUrl) {
+  if (!cfg.autolearn && cfg.autolearn !== undefined) return;
+  if (!B.canLearn(h, pageUrl || siteUrl, allowSet())) return;
+  if (!B.learn(h)) return;
+  cfg.learned = B.learnedList();
+  clearTimeout(learnTimer); learnTimer = setTimeout(saveCfg, 1500);
+  note('Anuncio aprendido (' + why + ')', 'https://' + h);
+}
+ipcMain.on('learn', (e, arr, why) => {
+  if (!Array.isArray(arr)) return;
+  const su = paneUrl.get(e.sender.id) || siteUrl;
+  if (!shieldFor(su)) return;
+  arr.slice(0, 30).forEach(h => learnHost(String(h), String(why || 'cartel'), su));
+});
+
 // ---- Ocultar este elemento (clic derecho) ----
 // Marca una caja (o un marco de otro sitio) como molesta: se oculta ahora y cada vez que vuelvas a ese sitio.
 const PICK_JS = (x, y) => `(function(x,y){
@@ -268,7 +286,7 @@ function openSplit(layoutName, list) {
     wc.setWindowOpenHandler(({ url: u }) => {
       if (shieldFor(pane.url) && B.isAd(u, pane.url, allowSet())) { countBlock(); note('Ventana bloqueada', u); return { action: 'deny' }; }
       if (/^https?:/.test(u) && same(u, pane.url)) setImmediate(() => wc.loadURL(u));
-      else if (shieldFor(pane.url)) { countBlock(); note('Ventana emergente bloqueada', u); }
+      else if (shieldFor(pane.url)) { countBlock(); note('Ventana emergente bloqueada', u); learnHost(B.host(u), 'ventana', pane.url); }
       return { action: 'deny' };
     });
     const guardNav = (e, u) => {
@@ -276,7 +294,7 @@ function openSplit(layoutName, list) {
       if (!/^https?:/.test(u)) { e.preventDefault(); return; }
       if (!shieldFor(pane.url) || cfg.redirects === false) return;
       if (Date.now() - pane.born < 12000 && !B.isAd(u, pane.url, allowSet())) { pane.url = wc.getURL() || pane.url; paneUrl.set(wc.id, pane.url); return; }
-      if (!B.allowNavigation(u, pane.url, wc.getURL(), allowSet())) { e.preventDefault(); countBlock(); note('Redirección bloqueada', u); }
+      if (!B.allowNavigation(u, pane.url, wc.getURL(), allowSet())) { e.preventDefault(); countBlock(); note('Redirección bloqueada', u); learnHost(B.host(u), 'redirección', pane.url); }
     };
     wc.on('will-navigate', guardNav); wc.on('will-redirect', guardNav);
     wc.on('did-navigate', () => { if (Date.now() - pane.born < 12000) { pane.url = wc.getURL() || pane.url; paneUrl.set(wc.id, pane.url); } });
@@ -346,6 +364,8 @@ function shieldMenu() {
   Menu.buildFromTemplate([
     { label: on ? `Bloqueo activo en ${siteKey()} (${blockedCount} bloqueados)` : `Bloqueo apagado en ${siteKey()}`, enabled: false },
     { label: on ? 'Apagar el bloqueo en este sitio' : 'Encender el bloqueo en este sitio', click: toggleShield },
+    { label: `Dominios aprendidos solos: ${(cfg.learned || []).length}`, enabled: false },
+    { label: 'Olvidar todo lo aprendido', enabled: (cfg.learned || []).length > 0, click: () => { cfg.learned = []; B.setLearned([]); saveCfg(); } },
     { type: 'separator' },
     { label: 'Copiar informe de este sitio (para revisar la publicidad)', click: copyReport }
   ]).popup({ window: win });
@@ -399,7 +419,7 @@ function ours(d, cb) {
   if (cfg.adblock === false || !shieldFor(su)) { note3(d, false); return cb({}); }
   // Lo que tú marcaste con "Ocultar este elemento" (marcos de otros sitios) no vuelve a cargar.
   if (su && cfg.blockHosts && cfg.blockHosts.length && d.resourceType !== 'mainFrame' && cfg.blockHosts.includes(B.site(B.host(d.url))) && B.site(B.host(d.url)) !== B.site(B.host(su))) { note3(d, true); countBlock(); return cb({ cancel: true }); }
-  if (su && !(d.resourceType === 'mainFrame' && B.allowNavigation(d.url, su, su, allowSet())) && B.isAd(d.url, su, allowSet())) { note3(d, true); countBlock(); return cb({ cancel: true }); }
+  if (su && !(d.resourceType === 'mainFrame' && B.allowNavigation(d.url, su, su, allowSet())) && B.isAd(d.url, su, allowSet(), d.resourceType)) { note3(d, true); countBlock(); return cb({ cancel: true }); }
   if (blocker) return blocker.onBeforeRequest(d, r => { const b = !!(r && (r.cancel || r.redirectURL)); note3(d, b); if (b) countBlock(); cb(r); });
   note3(d, false); cb({});
 }
@@ -568,7 +588,7 @@ app.whenReady().then(async () => {
 });
 app.on('window-all-closed', () => app.quit());
 if (process.env.PORTAL_TEST) global.__portalReport = () => copyReport();
-if (process.env.PORTAL_TEST) global.__portal = { get win() { return win; }, get home() { return homeView; }, get bar() { return barView; }, get site() { return siteView; }, openSite, closeSite, openSplit, get panes() { return panes; }, PICK_JS, cfgRef: () => cfg };
+if (process.env.PORTAL_TEST) global.__portal = { get win() { return win; }, get home() { return homeView; }, get bar() { return barView; }, get site() { return siteView; }, openSite, closeSite, openSplit, B, get panes() { return panes; }, PICK_JS, cfgRef: () => cfg };
 if (process.env.PORTAL_TEST) {
   global.__portalState = () => ({ ready: blockReady, ghost: !!blocker, blocked: blockedCount });
   if (process.env.PORTAL_DRIVER) app.whenReady().then(() => require(process.env.PORTAL_DRIVER));

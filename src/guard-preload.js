@@ -10,5 +10,11 @@ try {
     // Al inicio de la carga todavía no existe <html>: el guardián espera a que aparezca (antes de cualquier script de la página).
     webFrame.executeJavaScript('(function(){var go=function(){' + code + '};if(document.documentElement){go();return}'
       + 'var mo=new MutationObserver(function(){if(document.documentElement){mo.disconnect();go()}});mo.observe(document,{childList:true})})()');
+    // Aprendizaje: lo que el guardián quitó de la página (carteles, capas) deja sus dominios anotados.
+    setInterval(() => {
+      try {
+        webFrame.executeJavaScript('(function(){var a=window.__wtvL||[];window.__wtvL=[];return a})()').then(a => { if (a && a.length) ipcRenderer.send('learn', a, 'cartel'); }).catch(() => {});
+      } catch (e) {}
+    }, 1500);
   }
 } catch (e) {}

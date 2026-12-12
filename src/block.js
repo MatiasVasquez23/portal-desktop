@@ -14,11 +14,34 @@ const CHAT_WIDGETS = new Set(['chatango.com', 'cbox.ws', 'tlk.io', 'minnit.chat'
 
 const AD_PATH = /(\/(ads?|adserver|adserve|adsystem|adframe|advert|adverts|advertising|popunder|popads|pop-under|banners?|sponsor|sponsored|prebid|adx|admanager|adtag)(\/|\.|\?)|[/._-](popunder|popads|adsbygoogle|adservice|ad-?manager|pagead|admob)[/._-]?|\/(pop|push|onclick|clickunder)[a-z0-9_-]*\.js)/i;
 
-let hosts = new Set(), loaded = false, onReady = [];
+// Lista grande (más de un millón de dominios): se guarda como huellas de 53 bits ordenadas, no como texto (unos 9 MB en vez de ~100 MB).
+function fp(s) {
+  let a = 0x811c9dc5 | 0, b = 0x9747b28c | 0;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b + c, 0x85ebca6b) ^ (b >>> 13); }
+  return (a >>> 0) * 2097152 + ((b >>> 0) & 0x1fffff);
+}
+function hasFp(arr, v) { let lo = 0, hi = arr.length - 1; while (lo <= hi) { const m = (lo + hi) >> 1, x = arr[m]; if (x === v) return true; if (x < v) lo = m + 1; else hi = m - 1; } return false; }
+let hosts = new Float64Array(0), loaded = false, onReady = [];
+const hostListed = h => { while (h && h.includes('.')) { if (hasFp(hosts, fp(h))) return true; h = h.slice(h.indexOf('.') + 1); } return false; };
+// Dominios que la app aprendió sola al ver un anuncio o pop-up (se guardan en el disco del equipo).
+let learned = new Set();
+const setLearned = arr => { learned = new Set(arr || []); };
+const NO_LEARN = /(^|\.)(google\.com|gstatic\.com|googleapis\.com|googlevideo\.com|youtube\.com|ytimg\.com|cloudflare\.com|cloudflare\.net|cloudfront\.net|akamaized\.net|jwplayer\.com|jwpcdn\.com|jsdelivr\.net|cdnjs\.com|unpkg\.com|github\.com|githubusercontent\.com|twitch\.tv|ttvnw\.net|jtvnw\.net|kick\.com|vimeo\.com|vimeocdn\.com|facebook\.com|fbcdn\.net|instagram\.com|twitter\.com|x\.com|twimg\.com|whatsapp\.com|wa\.me|t\.me|telegram\.org|apple\.com|microsoft\.com|amazon\.com|amazonaws\.com|media-amazon\.com|imdb\.com|themoviedb\.org|tmdb\.org|netflix\.com|hcaptcha\.com|recaptcha\.net|bootstrapcdn\.com|fontawesome\.com|supabase\.co|discord\.com|discordapp\.com|paypal\.com|stripe\.com|spotify\.com|reddit\.com|wikipedia\.org|dailymotion\.com|fastly\.net|akamaihd\.net|b-cdn\.net|bunnycdn\.com)$/;
+/** ¿Se puede aprender este dominio como publicidad? Nunca el sitio mismo, inicios de sesión, verificaciones ni servicios conocidos. */
+function canLearn(h, pageUrl, allowed) {
+  h = (h || '').toLowerCase();
+  if (!h || !h.includes('.') || /^[\d.]+$/.test(h) || h.includes(':')) return false;
+  if (NO_LEARN.test(site(h)) || isSafe(h) || LOGIN.includes(h)) return false;
+  if (pageUrl && site(h) === site(host(pageUrl))) return false;
+  if (allowed && inSet(allowed, h)) return false;
+  return !hostListed(h) && !inSet(learned, h);
+}
+function learn(h) { h = site((h || '').toLowerCase()); if (!h) return false; if (learned.size > 20000) return false; learned.add(h); return true; }
+const learnedList = () => [...learned];
 function loadHosts() {
   return new Promise(res => {
     fs.readFile(path.join(__dirname, 'adhosts.txt'), 'utf8', (err, txt) => {
-      if (!err) { const s = new Set(); for (const l of txt.split('\n')) { const t = l.trim(); if (t && t[0] !== '#') s.add(t); } hosts = s; }
+      if (!err) { const lines = txt.split('\n'), tmp = new Float64Array(lines.length); let n = 0; for (const l of lines) { const t = l.trim(); if (t && t[0] !== '#') tmp[n++] = fp(t); } hosts = tmp.slice(0, n).sort(); }
       loaded = true; onReady.forEach(f => f()); onReady = []; res(!err);
     });
   });
@@ -39,13 +62,15 @@ function inSet(set, h) { while (h && h.includes('.')) { if (set.has(h)) return t
 const isSafe = h => SAFE.some(s => h === s || h.endsWith('.' + s)) || /(^|\.)google\.com$/.test(h) && false;
 
 /** ¿Esta petición de un tercero es publicidad? */
-function isAd(url, pageUrl, allowed) {
+function isAd(url, pageUrl, allowed, rtype) {
   const h = host(url);
   if (!h || isSafe(h)) return false;
   if (url.startsWith('https://www.google.com/recaptcha/') || url.startsWith('https://www.gstatic.com/recaptcha/')) return false;
   if (allowed && inSet(allowed, h)) return false;
   if (pageUrl && site(h) === site(host(pageUrl))) return false;
-  if (inSet(hosts, h) || inSet(CHAT_WIDGETS, h)) return true;
+  if (hostListed(h) || inSet(CHAT_WIDGETS, h)) return true;
+  // Lo aprendido solo corta lo que no se ve (scripts, marcos, avisos, redirecciones), nunca imágenes ni video.
+  if (learned.size && !/^(image|media|font|stylesheet)$/.test(rtype || '') && inSet(learned, h)) return true;
   const rest = url.slice(url.indexOf('://') + 3 + h.length);
   return AD_PATH.test(rest);
 }
@@ -77,11 +102,14 @@ const cosmeticJs = '(function(){if(document.getElementById("webtv-css"))return;v
 const SIDE_PANEL_JS = '(function(){var SAFE=/challenges\\.cloudflare|recaptcha|hcaptcha|youtube|vimeo|twitch|kick\\.com|dailymotion|player|embed|live_chat/i;function site(h){var p=(h||"").split("."),n=p.length;if(n<=2)return h;var k=(p[n-1].length==2&&/^(com|co|net|org|gob|edu|gov)$/.test(p[n-2]))?3:2;return p.slice(n-k).join(".")}'
   + 'function scan(){if(document.hidden||document.fullscreenElement)return;var f=document.querySelectorAll("iframe[src]");for(var i=0;i<f.length;i++){var e=f[i];if(e.__wtvSide)continue;var a=document.createElement("a");a.href=e.src;'
   + 'if(!a.hostname||site(a.hostname)==site(location.hostname)||SAFE.test(e.src))continue;var r=e.getBoundingClientRect();var vw=innerWidth,vh=innerHeight;'
-  + 'if(r.height>=vh*0.5&&r.width>=vw*0.12&&r.width<=vw*0.4&&r.height/r.width>=1.2&&r.right>vw*0.5){e.__wtvSide=1;e.style.setProperty("display","none","important")}}}'
+  + 'if(r.height>=vh*0.5&&r.width>=vw*0.12&&r.width<=vw*0.4&&r.height/r.width>=1.2&&r.right>vw*0.5){e.__wtvSide=1;if(window.__wtvR)window.__wtvR(e);e.style.setProperty("display","none","important")}}}'
   + '[1500,4000,8000,15000].forEach(function(ms){setTimeout(scan,ms)});setInterval(scan,20000)})();';
 
 // Anuncio flotante dentro del reproductor ("UNMUTE" + cerrar + mensaje): se detecta por su forma, sin depender del dominio.
 // Un reproductor normal tiene "unmute" pero no un cuadro con botón de cerrar; el video grande de la página nunca se toca.
+const REPORT_JS = '(function(){if(window.__wtvR)return;window.__wtvL=[];function site(h){var p=(h||"").split("."),n=p.length;if(n<=2)return h;var k=(p[n-1].length==2&&/^(com|co|net|org|gob|edu|gov)$/.test(p[n-2]))?3:2;return p.slice(n-k).join(".")}'
+  + 'window.__wtvR=function(e){try{var me=site(location.hostname),q=e.querySelectorAll?[].slice.call(e.querySelectorAll("iframe[src],a[href],img[src],script[src],video[src],source[src]")):[];if(e.tagName==="IFRAME")q.push(e);'
+  + 'q.forEach(function(x){var u=x.src||x.href,a=document.createElement("a");a.href=u;var h=a.hostname;if(h&&site(h)!==me&&window.__wtvL.indexOf(h)<0&&window.__wtvL.length<30)window.__wtvL.push(h)})}catch(x){}}})();';
 const FLOAT_AD_JS = '(function(){var CLOSE="[aria-label*=lose i],[class*=close i],[id*=close i],[title*=lose i],[aria-label*=errar i]";'
   + 'function vis(e){var r=e.getBoundingClientRect();return r.width>0&&r.height>0}'
   + 'function bigVideo(e){var v=e.querySelectorAll("video");for(var i=0;i<v.length;i++){var r=v[i].getBoundingClientRect();if(r.width*r.height>innerWidth*innerHeight*0.3)return true}return false}'
@@ -90,22 +118,22 @@ const FLOAT_AD_JS = '(function(){var CLOSE="[aria-label*=lose i],[class*=close i
   + 'function adult(){if(!document.body)return;'
   + 'var ADULT=/harem|nsfw|18\\+|\\bsex|porn|hentai|waifu|onlyfans|dominate|flirt|hookup|nude|milf|xxx/i;'
   + 'var all=document.body.querySelectorAll("div,section,aside,a");for(var j=0;j<all.length&&j<4000;j++){var q=all[j];if(q.__wtvA)continue;var tx=(q.textContent||"").trim();if(tx.length<4||tx.length>300||!ADULT.test(tx))continue;'
-  + 'if(!pos(q)||bigVideo(q))continue;var rr=q.getBoundingClientRect();if(rr.width*rr.height>innerWidth*innerHeight*0.5||rr.width<1)continue;if(!hasClose(q)&&!q.querySelector("a[href],img,video"))continue;q.__wtvA=1;q.style.setProperty("display","none","important")}'
+  + 'if(!pos(q)||bigVideo(q))continue;var rr=q.getBoundingClientRect();if(rr.width*rr.height>innerWidth*innerHeight*0.5||rr.width<1)continue;if(!hasClose(q)&&!q.querySelector("a[href],img,video"))continue;q.__wtvA=1;if(window.__wtvR)window.__wtvR(q);q.style.setProperty("display","none","important")}'
   + '}'
   + 'function scan(){if(!document.body)return;adult();var k=document.body.querySelectorAll("button,div,span,a");'
   + 'for(var i=0;i<k.length&&i<4000;i++){var e=k[i];if(e.__wtvF||e.children.length>2)continue;var t=(e.textContent||"").trim();if(!/^un-?mute( sound)?$/i.test(t))continue;'
   + 'var c=e,best=null;for(var d=0;d<7&&c&&c!==document.body&&c!==document.documentElement;d++){if(bigVideo(c))break;var r=c.getBoundingClientRect();if(r.width*r.height>innerWidth*innerHeight*0.6)break;'
   + 'if(hasClose(c)&&(pos(c)||c.parentElement&&pos(c.parentElement)||d>=2))best=c;c=c.parentElement}'
-  + 'if(best&&vis(best)){e.__wtvF=1;best.style.setProperty("display","none","important");try{best.setAttribute("data-wtv-hid","1")}catch(x){}}}}'
+  + 'if(best&&vis(best)){e.__wtvF=1;if(window.__wtvR)window.__wtvR(best);best.style.setProperty("display","none","important");try{best.setAttribute("data-wtv-hid","1")}catch(x){}}}}'
   + '[800,2000,4000,7000,12000].forEach(function(ms){setTimeout(scan,ms)});setInterval(scan,3000);'
   + 'new MutationObserver(function(){clearTimeout(window.__wtvFT);window.__wtvFT=setTimeout(scan,400)}).observe(document.documentElement,{childList:true,subtree:true})})();';
 const cssOf = list => (list && list.length ? list.join(',') + '{display:none!important}' : '');
 const hideJs = list => !cssOf(list) ? '' : '(function(){var s=document.createElement("style");s.id="webtv-hide";s.textContent=' + JSON.stringify(cssOf(list)) + ';document.documentElement.appendChild(s)})();';
 
 function guardScript(allowedList, hideList) {
-  return GUARD + '(' + JSON.stringify([...LOGIN, ...(allowedList || [])]) + ');' + cosmeticJs + SIDE_PANEL_JS + FLOAT_AD_JS + hideJs(hideList);
+  return GUARD + '(' + JSON.stringify([...LOGIN, ...(allowedList || [])]) + ');' + cosmeticJs + REPORT_JS + SIDE_PANEL_JS + FLOAT_AD_JS + hideJs(hideList);
 }
 
-function frameScript() { return FLOAT_AD_JS; }
-function extraScript() { return SIDE_PANEL_JS + FLOAT_AD_JS; }
-module.exports = { extraScript, frameScript, cssOf, CHAT_WIDGETS, loadHosts, whenReady, isAd, allowNavigation, guardScript, host, site, sameSite, LOGIN };
+function frameScript() { return REPORT_JS + FLOAT_AD_JS; }
+function extraScript() { return REPORT_JS + SIDE_PANEL_JS + FLOAT_AD_JS; }
+module.exports = { canLearn, learn, setLearned, learnedList, extraScript, frameScript, cssOf, CHAT_WIDGETS, loadHosts, whenReady, isAd, allowNavigation, guardScript, host, site, sameSite, LOGIN };
