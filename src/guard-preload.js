@@ -11,9 +11,14 @@ try {
     webFrame.executeJavaScript('(function(){var go=function(){' + code + '};if(document.documentElement){go();return}'
       + 'var mo=new MutationObserver(function(){if(document.documentElement){mo.disconnect();go()}});mo.observe(document,{childList:true})})()');
     // Aprendizaje: lo que el guardián quitó de la página (carteles, capas) deja sus dominios anotados.
+    const sentSel = new Set();
     setInterval(() => {
       try {
-        webFrame.executeJavaScript('(function(){var a=window.__wtvL||[];window.__wtvL=[];return a})()').then(a => { if (a && a.length) ipcRenderer.send('learn', a, 'cartel'); }).catch(() => {});
+        webFrame.executeJavaScript('(function(){var a=window.__wtvL||[];window.__wtvL=[];return {a:a,s:(window.__wtvS||[]).slice()}})()').then(r => {
+          if (!r) return;
+          if (r.a && r.a.length) ipcRenderer.send('learn', r.a, 'cartel');
+          const nw = (r.s || []).filter(x => !sentSel.has(x)); if (nw.length && top) { nw.forEach(x => sentSel.add(x)); ipcRenderer.send('hide', nw); }
+        }).catch(() => {});
       } catch (e) {}
     }, 1500);
   }

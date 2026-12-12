@@ -101,10 +101,10 @@ function openSite(url, name) {
   siteView = new WebContentsView({ webPreferences: { partition: SITES, contextIsolation: true, sandbox: true, nodeIntegration: false, nodeIntegrationInSubFrames: true } });
   const wc = siteView.webContents;
   // Pop-ups bloqueados; si es del mismo sitio se abre aquí mismo (nunca en otra ventana).
-  wc.setWindowOpenHandler(({ url: u }) => {
-    if (shieldOn() && B.isAd(u, siteUrl, allowSet())) { countBlock(); note('Ventana bloqueada', u); return { action: 'deny' }; }
+  wc.setWindowOpenHandler((d) => { const u = d.url;
+    if (shieldOn() && B.isAd(u, siteUrl, allowSet())) { countBlock(); note('Ventana bloqueada', u); learnFrame(d.frame, siteUrl, 'marco'); return { action: 'deny' }; }
     if (/^https?:/.test(u) && same(u, url)) setImmediate(() => wc.loadURL(u));
-    else if (shieldOn()) { countBlock(); note('Ventana emergente bloqueada', u); learnHost(B.host(u), 'ventana', siteUrl); }
+    else if (shieldOn()) { countBlock(); note('Ventana emergente bloqueada', u); learnHost(B.host(u), 'ventana', siteUrl); learnFrame(d.frame, siteUrl, 'marco'); }
     return { action: 'deny' };
   });
   // La página no puede saltar a otro sitio por su cuenta (redirecciones de publicidad): solo mismo sitio, inicio de sesión o dominios permitidos.
@@ -114,7 +114,7 @@ function openSite(url, name) {
     if (!shieldOn() || cfg.redirects === false) return;
     // Al abrir el sitio, lo que él mismo decida (cambio de dominio, www, país) se respeta, salvo que sea publicidad conocida.
     if (landing && !B.isAd(u, siteUrl, allowSet())) return;
-    if (!B.allowNavigation(u, siteUrl, wc.getURL(), allowSet())) { e.preventDefault(); countBlock(); note('Redirección bloqueada', u); learnHost(B.host(u), 'redirección', siteUrl); }
+    if (!B.allowNavigation(u, siteUrl, wc.getURL(), allowSet())) { e.preventDefault(); countBlock(); note('Redirección bloqueada', u); learnHost(B.host(u), 'redirección', siteUrl); learnFrame(e.initiator, siteUrl, 'marco'); }
   };
   wc.on('did-navigate', () => { if (landing) siteUrl = wc.getURL() || siteUrl; });
   wc.on('did-finish-load', () => { clearTimeout(landTimer); landTimer = setTimeout(() => { landing = false; }, 2500); });
@@ -210,6 +210,11 @@ function learnHost(h, why, pageUrl) {
   shareLearned(B.site(h));
 }
 
+// Quien abre la ventana o salta de página (un marco de otro sitio) también queda bloqueado.
+function learnFrame(fr, su, why) {
+  try { if (!fr || !/^https?:/.test(fr.url)) return; learnHost(B.host(fr.url), why, su); } catch {}
+}
+
 // Lo que aprende este equipo se manda a la base compartida y se reciben los dominios de los demás aparatos (celular, tele).
 const LEARN_API = 'https://arnkorlffgghzwfqegts.supabase.co/functions/v1/portal?learned=1';
 function deviceId() { if (!cfg.deviceId) { cfg.deviceId = require('crypto').randomUUID(); saveCfg(); } return cfg.deviceId; }
@@ -218,11 +223,11 @@ async function postLearned(list) {
   if (![200, 400, 429].includes(r.status)) throw new Error('HTTP ' + r.status);
 }
 async function shareLearned(d) {
-  if (cfg.learnShare === false || !app.isPackaged && !process.env.PORTAL_TEST) return;
+  if (cfg.learnShare === false || !app.isPackaged) return;
   try { await postLearned([d]); } catch { cfg.learnedOut = [...new Set([...(cfg.learnedOut || []), d])].slice(-200); saveCfg(); }
 }
 async function syncLearned() {
-  if (cfg.learnShare === false || !app.isPackaged && !process.env.PORTAL_TEST) return;
+  if (cfg.learnShare === false || !app.isPackaged) return;
   try {
     if ((cfg.learnedOut || []).length) { await postLearned(cfg.learnedOut); cfg.learnedOut = []; }
     const r = await fetch(LEARN_API + '&t=' + Date.now(), { headers: { 'User-Agent': 'PortalDesktop' } });
@@ -231,6 +236,16 @@ async function syncLearned() {
     if (Array.isArray(j.domains)) { cfg.learnedShared = j.domains.filter(x => typeof x === 'string' && x.length < 100 && !B.NO_LEARN_TEST(x)).slice(0, 20000); B.setShared(cfg.learnedShared); saveCfg(); }
   } catch {}
 }
+// Cajas que se quitaron de la página por ser publicidad: se esconden desde el primer instante la próxima vez.
+ipcMain.on('hide', (e, arr) => {
+  if (!Array.isArray(arr)) return;
+  const su = paneUrl.get(e.sender.id) || siteUrl;
+  if (!shieldFor(su)) return;
+  const key = B.site(B.host(su));
+  const cur = new Set((cfg.hide && cfg.hide[key]) || []);
+  arr.slice(0, 20).forEach(x => { x = String(x); if (x.length < 200 && cur.size < 60) cur.add(x); });
+  cfg.hide = cfg.hide || {}; cfg.hide[key] = [...cur]; clearTimeout(learnTimer); learnTimer = setTimeout(saveCfg, 1500);
+});
 ipcMain.on('learn', (e, arr, why) => {
   if (!Array.isArray(arr)) return;
   const su = paneUrl.get(e.sender.id) || siteUrl;
@@ -306,10 +321,10 @@ function openSplit(layoutName, list) {
     const view = new WebContentsView({ webPreferences: { partition: SITES, contextIsolation: true, sandbox: true, nodeIntegration: false, nodeIntegrationInSubFrames: true } });
     const wc = view.webContents, pane = { view, url: it.url, name: it.name || '', muted: i !== 0 ? false : false, vol: 100, born: Date.now() };
     panes.push(pane); paneUrl.set(wc.id, it.url);
-    wc.setWindowOpenHandler(({ url: u }) => {
-      if (shieldFor(pane.url) && B.isAd(u, pane.url, allowSet())) { countBlock(); note('Ventana bloqueada', u); return { action: 'deny' }; }
+    wc.setWindowOpenHandler((d) => { const u = d.url;
+      if (shieldFor(pane.url) && B.isAd(u, pane.url, allowSet())) { countBlock(); note('Ventana bloqueada', u); learnFrame(d.frame, pane.url, 'marco'); return { action: 'deny' }; }
       if (/^https?:/.test(u) && same(u, pane.url)) setImmediate(() => wc.loadURL(u));
-      else if (shieldFor(pane.url)) { countBlock(); note('Ventana emergente bloqueada', u); learnHost(B.host(u), 'ventana', pane.url); }
+      else if (shieldFor(pane.url)) { countBlock(); note('Ventana emergente bloqueada', u); learnHost(B.host(u), 'ventana', pane.url); learnFrame(d.frame, pane.url, 'marco'); }
       return { action: 'deny' };
     });
     const guardNav = (e, u) => {
@@ -317,7 +332,7 @@ function openSplit(layoutName, list) {
       if (!/^https?:/.test(u)) { e.preventDefault(); return; }
       if (!shieldFor(pane.url) || cfg.redirects === false) return;
       if (Date.now() - pane.born < 12000 && !B.isAd(u, pane.url, allowSet())) { pane.url = wc.getURL() || pane.url; paneUrl.set(wc.id, pane.url); return; }
-      if (!B.allowNavigation(u, pane.url, wc.getURL(), allowSet())) { e.preventDefault(); countBlock(); note('Redirección bloqueada', u); learnHost(B.host(u), 'redirección', pane.url); }
+      if (!B.allowNavigation(u, pane.url, wc.getURL(), allowSet())) { e.preventDefault(); countBlock(); note('Redirección bloqueada', u); learnHost(B.host(u), 'redirección', pane.url); learnFrame(e.initiator, pane.url, 'marco'); }
     };
     wc.on('will-navigate', guardNav); wc.on('will-redirect', guardNav);
     wc.on('did-navigate', () => { if (Date.now() - pane.born < 12000) { pane.url = wc.getURL() || pane.url; paneUrl.set(wc.id, pane.url); } });
