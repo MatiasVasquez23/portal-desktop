@@ -1,0 +1,36 @@
+name: ios
+on:
+  push:
+    branches: [ios-work]
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Herramientas
+        run: brew install xcodegen
+      - name: Proyecto
+        working-directory: ios
+        run: xcodegen generate
+      - name: Compilar (sin firmar)
+        working-directory: ios
+        run: |
+          xcodebuild -project Portal.xcodeproj -scheme Portal -configuration Release -sdk iphoneos \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Empaquetar IPA
+        working-directory: ios
+        run: |
+          mkdir -p Payload && cp -R build/Build/Products/Release-iphoneos/Portal.app Payload/
+          zip -qr Portal.ipa Payload && ls -la Portal.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Portal-ipa
+          path: ios/Portal.ipa
+      - name: Publicar IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ios-latest --yes --cleanup-tag -R "$GITHUB_REPOSITORY" 2>/dev/null || true
+          gh release create ios-latest ios/Portal.ipa -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" -t "Portal iPhone (IPA sin firmar)" -n "Se instala con SideStore o AltStore usando tu Apple ID gratis."
