@@ -107,4 +107,5 @@ function guardScript(allowedList, hideList) {
 }
 
 function frameScript() { return FLOAT_AD_JS; }
-module.exports = { frameScript, cssOf, CHAT_WIDGETS, loadHosts, whenReady, isAd, allowNavigation, guardScript, host, site, sameSite, LOGIN };
+function extraScript() { return SIDE_PANEL_JS + FLOAT_AD_JS; }
+module.exports = { extraScript, frameScript, cssOf, CHAT_WIDGETS, loadHosts, whenReady, isAd, allowNavigation, guardScript, host, site, sameSite, LOGIN };
