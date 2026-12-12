@@ -4,6 +4,8 @@ on:
     branches: [ios-work]
     paths: ['ios/**', '.github/workflows/ios.yml']
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: macos-latest
