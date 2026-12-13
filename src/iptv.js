@@ -205,10 +205,13 @@ function allowStreams() {
     const fromUs = (d.referrer && d.referrer.startsWith(ORIGIN)) || (d.webContents && d.webContents.getURL && d.webContents.getURL().startsWith(ORIGIN));
     if (!fromUs || d.url.startsWith(ORIGIN) || !/^https?:/.test(d.url)) return cb({ requestHeaders: h });
     for (const k of Object.keys(h)) if (/^(origin|referer|sec-fetch-.*|sec-ch-ua.*)$/i.test(k)) delete h[k];
-    const ua = Object.keys(h).find(k => k.toLowerCase() === 'user-agent');
-    h[ua || 'User-Agent'] = 'VLC/3.0.18 LibVLC/3.0.18';
-    cb({ requestHeaders: h });
+    cb({ requestHeaders: h });   // como la app nativa: el User-Agent no se cambia
   });
+  // Registro de lo que sale mal (sin usuario ni clave): así cada falla queda explicada.
+  const safe = u => { try { const x = new URL(u); return x.host + x.pathname.replace(/\/(live|movie|series)\/[^/]+\/[^/]+\//, '/$1/***/***/').slice(0, 90); } catch { return '?'; } };
+  const mine = d => (d.webContents && d.webContents.getURL && d.webContents.getURL().startsWith(ORIGIN)) && !d.url.startsWith(ORIGIN) && /^https?:/.test(d.url);
+  ses.webRequest.onCompleted(d => { if (mine(d) && d.statusCode >= 400) logFf(`HTTP ${d.statusCode} ${d.method} ${d.resourceType} ${safe(d.url)}`); });
+  ses.webRequest.onErrorOccurred(d => { if (mine(d) && d.error !== 'net::ERR_ABORTED') logFf(`ERROR ${d.error} ${d.resourceType} ${safe(d.url)}`); });
   ses.webRequest.onHeadersReceived((d, cb) => {
     const h = d.responseHeaders || {};
     const fromUs = (d.referrer && d.referrer.startsWith(ORIGIN)) || (d.webContents && d.webContents.getURL && d.webContents.getURL().startsWith(ORIGIN));
