@@ -177,14 +177,75 @@ async function serveFfmpeg(req, res) {
   res.on('close', () => { try { ff.kill('SIGKILL'); } catch {} });
 }
 
+
+// ---- Proxy local: todo lo que la página IPTV pide a un proveedor sale con la identidad de VLC, las redirecciones se siguen aquí
+// (sin CORS ni orígenes raros) y las listas HLS se reescriben para que sus partes también pasen por aquí. ----
+const HLS_URI = /URI="([^"]+)"/g;
+function pxEnc(u) { return '/__px?u=' + encodeURIComponent(u); }
+function rewriteHls(text, base) {
+  const abs = r => { try { return pxEnc(new URL(r.trim(), base).href); } catch { return r; } };
+  return text.split(/\r?\n/).map(line => {
+    if (!line.trim()) return line;
+    if (line.startsWith('#')) return line.replace(HLS_URI, (_m, g) => 'URI="' + abs(g) + '"');
+    return abs(line);
+  }).join('\n');
+}
+function pxFetch(req, res, url, hops, jar) {
+  let u; try { u = new URL(url); } catch { res.writeHead(400); return res.end(); }
+  if (!/^https?:$/.test(u.protocol) || hops > 8) { res.writeHead(502); return res.end(); }
+  const lib = u.protocol === 'https:' ? require('https') : http;
+  const h = { 'User-Agent': VLC_UA, Accept: '*/*', Connection: 'close' };
+  if (req.headers.range) h.Range = req.headers.range;
+  if (jar.length) h.Cookie = jar.join('; ');
+  const up = lib.request(u, { method: req.method === 'HEAD' ? 'HEAD' : 'GET', headers: h, rejectUnauthorized: false }, r => {
+    for (const c of [].concat(r.headers['set-cookie'] || [])) jar.push(c.split(';')[0]);
+    const code = r.statusCode;
+    if ([301, 302, 303, 307, 308].includes(code) && r.headers.location) { r.resume(); return pxFetch(req, res, new URL(r.headers.location, u).href, hops + 1, jar); }
+    if (code >= 400) logFf(`HTTP ${code} (proxy) ${req.method} ${pxSafe(u.href)}`);
+    const ct = String(r.headers['content-type'] || '');
+    const looksHls = /mpegurl/i.test(ct) || /\.m3u8?(\?|$)/i.test(u.pathname + u.search);
+    const oh = {};
+    for (const k of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag']) if (r.headers[k]) oh[k] = r.headers[k];
+    oh['Cache-Control'] = 'no-store';
+    if (looksHls && code < 300) {
+      const chunks = []; let n = 0;
+      r.on('data', d => { n += d.length; if (n < 8 * 1024 * 1024) chunks.push(d); });
+      r.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        if (!text.startsWith('#EXTM3U')) { res.writeHead(code, { ...oh, 'content-length': Buffer.byteLength(text) }); return res.end(text); }
+        const out = rewriteHls(text, u.href);
+        res.writeHead(code, { 'content-type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store', 'content-length': Buffer.byteLength(out) });
+        res.end(out);
+      });
+      return;
+    }
+    res.writeHead(code, oh);
+    r.pipe(res);
+  });
+  up.on('error', e => { logFf(`ERROR ${e.code || e.message} (proxy) ${pxSafe(u.href)}`); if (!res.headersSent) res.writeHead(502); res.end(); });
+  up.setTimeout(30000, () => up.destroy());
+  res.on('close', () => up.destroy());
+  up.end();
+}
+function pxSafe(u) { try { const x = new URL(u); return x.host + x.pathname.replace(/\/(live|movie|series)\/[^/]+\/[^/]+\//, '/$1/***/***/').slice(0, 90); } catch { return '?'; } }
+function serveProxy(req, res) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
+  const u = new URL(req.url, ORIGIN).searchParams.get('u') || '';
+  pxFetch(req, res, u, 0, []);
+}
+
 function onRequest(req, res) {
   // Solo la propia página: ni otra aplicación ni otra web puede usar este servidor.
   const host = req.headers.host, origin = req.headers.origin;
   if (host !== '127.0.0.1:' + PORT && host !== 'localhost:' + PORT) { res.writeHead(403); return res.end('forbidden'); }
-  if (origin && origin !== ORIGIN) { res.writeHead(403); return res.end('forbidden'); }
   const p = (req.url || '').split('?')[0];
+  const isPx = p === '/__px' || p === '/__ffmpeg';
+  // Tras una redirección el navegador manda origen "null": solo el proxy local y el conversor lo aceptan.
+  if (origin && origin !== ORIGIN && !(isPx && origin === 'null')) { res.writeHead(403); return res.end('forbidden'); }
+  if (isPx) { res.setHeader('Access-Control-Allow-Origin', '*'); res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges, Content-Type'); }
   if (p === '/api' || p.startsWith('/api/')) return proxyApi(req, res);
   if (p === '/__ffmpeg' && req.method === 'GET') return serveFfmpeg(req, res);
+  if (p === '/__px') return serveProxy(req, res);
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
   serveStatic(req, res);
 }
@@ -196,8 +257,13 @@ function allowStreams() {
   // Los proveedores esperan un reproductor (VLC), no un navegador: se quitan Origin/Referer/Sec-* y se identifica como VLC, igual que hacen las apps de IPTV.
   ses.webRequest.onBeforeRequest((d, cb) => {
     const fromUs = (d.referrer && d.referrer.startsWith(ORIGIN)) || (d.webContents && d.webContents.getURL && d.webContents.getURL().startsWith(ORIGIN));
-    if (fromUs && d.resourceType === 'media' && /^https?:/.test(d.url) && !d.url.startsWith(ORIGIN) && !/\.(m3u8|mpd)(\?|#|$)/i.test(d.url) && ffmpegPath())
+    if (!fromUs || d.url.startsWith(ORIGIN) || !/^https?:/.test(d.url)) return cb({});
+    // Video directo (no lista HLS): lo convierte ffmpeg si hace falta.
+    if (d.resourceType === 'media' && !/\.(m3u8|mpd)(\?|#|$)/i.test(d.url) && ffmpegPath())
       return cb({ redirectURL: ORIGIN + '/__ffmpeg?u=' + encodeURIComponent(d.url) });
+    // Lecturas de datos (listas HLS, segmentos, cabeceras de películas, TS en vivo): pasan por el proxy local.
+    if ((d.resourceType === 'xhr' || d.resourceType === 'fetch' || d.resourceType === 'other') && (d.method === 'GET' || d.method === 'HEAD') && !/(^|\.)supabase\.co$/i.test(new URL(d.url).hostname))
+      return cb({ redirectURL: ORIGIN + pxEnc(d.url) });
     cb({});
   });
   ses.webRequest.onBeforeSendHeaders((d, cb) => {
