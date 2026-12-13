@@ -161,6 +161,7 @@ final class IptvServer {
         req.httpShouldHandleCookies = false
         req.timeoutInterval = TimeInterval((j["timeout"] as? Double ?? 30000) / 1000)
         if let hs = j["headers"] as? [String: String] { for (k, v) in hs { req.setValue(v, forHTTPHeaderField: k) } }
+        if req.value(forHTTPHeaderField: "User-Agent") == nil { req.setValue("VLC/3.0.18 LibVLC/3.0.18", forHTTPHeaderField: "User-Agent") }
         let task = session.dataTask(with: req) { data, resp, err in
             if let e = err as NSError? { self.json(c, ["error": ["code": IptvServer.code(e), "message": e.localizedDescription]]); return }
             guard let h = resp as? HTTPURLResponse else { self.json(c, ["error": ["code": "EPROTO", "message": "no response"]]); return }
@@ -224,7 +225,7 @@ final class IptvServer {
         req.httpShouldHandleCookies = false
         req.timeoutInterval = 60
         if let r = range { req.setValue(r, forHTTPHeaderField: "Range") }
-        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+        req.setValue("VLC/3.0.18 LibVLC/3.0.18", forHTTPHeaderField: "User-Agent")
         let pipe = Pipe(c, head: head)
         // Sesión propia por transferencia: el delegado recibe los datos a medida que llegan (streaming).
         let cfg = URLSessionConfiguration.ephemeral

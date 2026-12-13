@@ -79,6 +79,16 @@ function onRequest(req, res) {
 function allowStreams() {
   if (corsDone) return; corsDone = true;
   const ses = session.fromPartition(PARTITION);
+  // Los proveedores esperan un reproductor (VLC), no un navegador: se quitan Origin/Referer/Sec-* y se identifica como VLC, igual que hacen las apps de IPTV.
+  ses.webRequest.onBeforeSendHeaders((d, cb) => {
+    const h = d.requestHeaders || {};
+    const fromUs = (d.referrer && d.referrer.startsWith(ORIGIN)) || (d.webContents && d.webContents.getURL && d.webContents.getURL().startsWith(ORIGIN));
+    if (!fromUs || d.url.startsWith(ORIGIN) || !/^https?:/.test(d.url)) return cb({ requestHeaders: h });
+    for (const k of Object.keys(h)) if (/^(origin|referer|sec-fetch-.*|sec-ch-ua.*)$/i.test(k)) delete h[k];
+    const ua = Object.keys(h).find(k => k.toLowerCase() === 'user-agent');
+    h[ua || 'User-Agent'] = 'VLC/3.0.18 LibVLC/3.0.18';
+    cb({ requestHeaders: h });
+  });
   ses.webRequest.onHeadersReceived((d, cb) => {
     const h = d.responseHeaders || {};
     const fromUs = (d.referrer && d.referrer.startsWith(ORIGIN)) || (d.webContents && d.webContents.getURL && d.webContents.getURL().startsWith(ORIGIN));
