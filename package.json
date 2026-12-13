@@ -1,7 +1,7 @@
 {
   "name": "portal-desktop",
   "productName": "Portal",
-  "version": "1.8.2",
+  "version": "1.8.3",
   "description": "Portal: abre cualquier página como una app",
   "author": "Matías Vásquez Gatica",
   "main": "src/main.js",
@@ -22,7 +22,8 @@
     "productName": "Portal",
     "copyright": "Made by Matías Vásquez Gatica",
     "extraResources": [
-      { "from": "iptv", "to": "iptv" }
+      { "from": "iptv", "to": "iptv" },
+      { "from": "ffmpeg/${os}-${arch}", "to": "ffmpeg" }
     ],
     "files": [
       "src/**/*",

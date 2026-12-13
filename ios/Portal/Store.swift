@@ -9,16 +9,31 @@ struct Site: Codable, Identifiable, Equatable {
 /// Lista de páginas del usuario; también se trae la lista compartida con la tele y el celular.
 final class SiteStore: ObservableObject {
     @Published var sites: [Site] = [] { didSet { save() } }
-    /// Favoritos de este iPhone (direcciones, en el orden en que se marcaron).
+    /// Favoritos que eligió el dueño (llegan con la lista compartida): llave de la dirección o "portal:iptv".
     @Published var favs: [String] = UserDefaults.standard.stringArray(forKey: "favs") ?? [] { didSet { UserDefaults.standard.set(favs, forKey: "favs") } }
 
-    /// Los favoritos primero y después el resto, en el orden de la lista.
-    var ordered: [Site] {
-        let f = favs.compactMap { u in sites.first { $0.url == u } }
-        return f + sites.filter { !favs.contains($0.url) }
+    static let iptv = Site(name: "IPTV", url: "portal:iptv")
+
+    /// Dirección sin esquema, sin www y sin barra final (la misma llave que usan los otros aparatos).
+    static func key(_ u: String) -> String {
+        var k = u.trimmingCharacters(in: .whitespaces).lowercased()
+        if let r = k.range(of: "://") { k = String(k[r.upperBound...]) }
+        if k.hasPrefix("www.") { k = String(k.dropFirst(4)) }
+        while k.hasSuffix("/") { k.removeLast() }
+        return k
     }
-    func isFav(_ s: Site) -> Bool { favs.contains(s.url) }
-    func toggleFav(_ s: Site) { if let i = favs.firstIndex(of: s.url) { favs.remove(at: i) } else { favs.append(s.url) } }
+
+    /// Los favoritos primero (en el orden del dueño) y después el resto; IPTV es una tarjeta más.
+    var ordered: [Site] {
+        let all = sites + [SiteStore.iptv]
+        func k(_ s: Site) -> String { s.url == SiteStore.iptv.url ? s.url : SiteStore.key(s.url) }
+        let f = favs.compactMap { fk in all.first { k($0) == fk } }
+        let rest = all.filter { s in !favs.contains(k(s)) }
+        // IPTV sin marcar queda al principio de "el resto", como antes.
+        let iptvFirst = rest.filter { $0.url == SiteStore.iptv.url } + rest.filter { $0.url != SiteStore.iptv.url }
+        return f + iptvFirst
+    }
+    func isFav(_ s: Site) -> Bool { favs.contains(s.url == SiteStore.iptv.url ? s.url : SiteStore.key(s.url)) }
 
     init() {
         if let d = UserDefaults.standard.data(forKey: "sites"), let s = try? JSONDecoder().decode([Site].self, from: d) { sites = s }
@@ -50,7 +65,9 @@ final class SiteStore: ObservableObject {
             guard (resp as? HTTPURLResponse)?.statusCode == 200, let data = data,
                   let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let arr = j["sites"] as? [[String: Any]] else { return }
+            let remoteFavs = (j["favs"] as? [String]) ?? []
             DispatchQueue.main.async {
+                if (j["favs"] as? [String]) != nil && self.favs != remoteFavs { self.favs = remoteFavs }
                 for o in arr {
                     guard let n = o["name"] as? String, let u = o["url"] as? String, let nu = SiteStore.normalize(u) else { continue }
                     if !self.sites.contains(where: { $0.url == nu }) { self.sites.append(Site(name: n, url: nu)) }

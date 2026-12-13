@@ -21,8 +21,22 @@ const flag = (k, d) => typeof S[k] === 'boolean' ? S[k] : d;
 const put = (k, v) => { S[k] = v; try { localStorage.setItem('ps', JSON.stringify(S)); } catch {} };
 let sites = [], owner = '', last = null, favs = [];
 try { sites = JSON.parse(localStorage.getItem('sites') || '[]'); owner = localStorage.getItem('owner') || ''; last = JSON.parse(localStorage.getItem('last') || 'null'); favs = JSON.parse(localStorage.getItem('favs') || '[]'); } catch {}
-const isFav = u => favs.includes(u);
-function toggleFav(u) { favs = isFav(u) ? favs.filter(x => x !== u) : favs.concat(u); try { localStorage.setItem('favs', JSON.stringify(favs)); } catch {} refresh(); }
+// Favoritos compartidos: los pone solo el dueño y llegan a todos los aparatos con la lista. Llave = dirección sin esquema/www/barra final.
+const FAV_IPTV = 'portal:iptv';
+const favKey = u => { let k = String(u || '').trim().toLowerCase(); const i = k.indexOf('://'); if (i >= 0) k = k.slice(i + 3); if (k.startsWith('www.')) k = k.slice(4); while (k.endsWith('/')) k = k.slice(0, -1); return k; };
+favs = favs.map(k => (k === FAV_IPTV ? k : favKey(k)));
+const isFav = u => favs.includes(u === FAV_IPTV ? u : favKey(u));
+async function toggleFav(u) {
+  if (!owner) return;
+  const k = u === FAV_IPTV ? u : favKey(u), prev = favs;
+  favs = favs.includes(k) ? favs.filter(x => x !== k) : favs.concat(k);
+  try { localStorage.setItem('favs', JSON.stringify(favs)); } catch {}
+  refresh();
+  try {
+    const r = await fetch(API + '?favs=1', { method: 'PUT', headers: { 'X-Owner-Key': owner, 'Content-Type': 'application/json' }, body: JSON.stringify({ favs }) });
+    if (!r.ok) throw 0;
+  } catch { favs = prev; try { localStorage.setItem('favs', JSON.stringify(favs)); } catch {} refresh(); toast('No pude guardar el favorito. Revisa tu internet.'); }
+}
 
 // ---------- color ----------
 const hex = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
@@ -166,11 +180,11 @@ let items = [], cur = 0, U = 1, narrow = false;
 function buildItems() {
   items = [];
   if (last) items.push({ name: 'Continuar', sub: last.name + ' · ' + hostOf(last.url), glyph: '↻', color: COLORS[7], act: () => openSite(last.url, last.name, last.color), resume: true, big: last.name });
-  // Los favoritos van siempre primero (en el orden en que se marcaron); después el resto, en el orden de la lista.
-  const ord = sites.map((s, i) => ({ s, i })).filter(x => isFav(x.s.url)).sort((a, b) => favs.indexOf(a.s.url) - favs.indexOf(b.s.url))
-    .concat(sites.map((s, i) => ({ s, i })).filter(x => !isFav(x.s.url)));
-  ord.forEach(({ s, i }) => items.push({ name: s.name || nameOf(s.url), sub: hostOf(s.url), glyph: (s.name || nameOf(s.url)).charAt(0).toUpperCase(), color: COLORS[((s.color % 8) + 8) % 8], act: () => openSite(s.url, s.name || nameOf(s.url), s.color), remove: () => removeSite(i), url: s.url, fav: isFav(s.url) }));
-  items.push({ name: 'IPTV', sub: 'Listas M3U, Xtream y Stalker', glyph: '▶', color: COLORS[3], act: () => window.portal.openIptv() });
+  // Los favoritos van siempre primero (en el orden en que el dueño los marcó); después el resto, en el orden de la lista.
+  const all = sites.map((s, i) => ({ url: s.url, key: favKey(s.url), item: { name: s.name || nameOf(s.url), sub: hostOf(s.url), glyph: (s.name || nameOf(s.url)).charAt(0).toUpperCase(), color: COLORS[((s.color % 8) + 8) % 8], act: () => openSite(s.url, s.name || nameOf(s.url), s.color), remove: () => removeSite(i), url: s.url } }));
+  all.push({ url: FAV_IPTV, key: FAV_IPTV, item: { name: 'IPTV', sub: 'Listas M3U, Xtream y Stalker', glyph: '▶', color: COLORS[3], act: () => window.portal.openIptv(), url: FAV_IPTV } });
+  const fav = all.filter(x => favs.includes(x.key)).sort((a, b) => favs.indexOf(a.key) - favs.indexOf(b.key));
+  fav.concat(all.filter(x => !favs.includes(x.key))).forEach(x => { x.item.fav = favs.includes(x.key); items.push(x.item); });
   if (owner) items.push({ name: 'Agregar sitio', sub: 'Con un link', glyph: '+', color: COLORS[7], act: addSite, plus: true });
 }
 function openSite(url, name, color) {
@@ -203,7 +217,7 @@ function renderHome() {
     b.innerHTML = faceHTML(it, l, listMode);
     b.addEventListener('mouseenter', () => focusTile(i, false)); b.addEventListener('focus', () => focusTile(i, false));
     b.addEventListener('click', it.act);
-    if (it.url) {
+    if (it.url && owner) {
       const st = document.createElement('span'); st.className = 'star' + (it.fav ? ' on' : ''); st.textContent = it.fav ? '★' : '☆'; st.title = it.fav ? 'Quitar de favoritos' : 'Agregar a favoritos';
       st.addEventListener('click', e => { e.stopPropagation(); e.preventDefault(); toggleFav(it.url); });
       b.appendChild(st);
@@ -295,7 +309,7 @@ addEventListener('keydown', e => {
   if (e.target.matches && e.target.matches('input')) return;
   if (!$('#modal').hidden || panelOpen && e.key.startsWith('Arrow')) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l' || e.key === '/') { e.preventDefault(); $('#q').focus(); return; }
-  if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && items[cur] && items[cur].url) { e.preventDefault(); toggleFav(items[cur].url); return; }
+  if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && owner && items[cur] && items[cur].url) { e.preventDefault(); toggleFav(items[cur].url); return; }
   const g = document.querySelector('.grid'), cols = g ? +g.dataset.cols : 1, list = !!document.querySelector('.list');
   let n = cur;
   if (e.key === 'ArrowRight') n = list ? cur : cur + 1; else if (e.key === 'ArrowLeft') n = list ? cur : cur - 1;
@@ -346,7 +360,7 @@ function closeModal(v) { $('#modal').hidden = true; $('#modal').innerHTML = ''; 
 
 // ---------- lista compartida ----------
 async function loadSites() {
-  try { const r = await fetch(API + '?t=' + Date.now()); if (!r.ok) throw 0; const j = await r.json(); sites = j.sites || []; localStorage.setItem('sites', JSON.stringify(sites)); } catch {}
+  try { const r = await fetch(API + '?t=' + Date.now()); if (!r.ok) throw 0; const j = await r.json(); sites = j.sites || []; localStorage.setItem('sites', JSON.stringify(sites)); if (Array.isArray(j.favs)) { favs = j.favs.filter(x => typeof x === 'string'); localStorage.setItem('favs', JSON.stringify(favs)); } } catch {}
   buildItems(); renderHome();
 }
 async function saveSites() {

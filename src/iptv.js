@@ -64,6 +64,48 @@ function proxyApi(req, res) {
   req.pipe(up);
 }
 
+// ---- Contenedores que Chromium no reproduce (MKV, AVI, WMV…): se reempaquetan al vuelo con ffmpeg (incluido en la app) ----
+const NEEDS_FFMPEG = /\.(mkv|avi|wmv|flv|mpg|mpeg|divx|m2ts|vob|asf)(\?|#|$)/i;
+const VLC_UA = 'VLC/3.0.18 LibVLC/3.0.18';
+function ffmpegPath() {
+  if (process.env.PORTAL_FFMPEG) return process.env.PORTAL_FFMPEG;
+  const exe = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+  const cands = app.isPackaged ? [path.join(process.resourcesPath, 'ffmpeg', exe)]
+    : [path.join(__dirname, '..', 'ffmpeg', `${process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : 'linux'}-${process.arch}`, exe)];
+  return cands.find(f => fs.existsSync(f)) || null;
+}
+// Mira qué trae el archivo para copiar lo que Chromium ya entiende (H.264, AAC, MP3) y convertir solo lo demás.
+function probe(bin, url) {
+  return new Promise(res => {
+    const ff = spawn(bin, ['-hide_banner', '-user_agent', VLC_UA, '-i', url], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+    let err = '';
+    const done = () => { clearTimeout(t); try { ff.kill('SIGKILL'); } catch {} const v = /Video: (\w+)([^\n]*)/.exec(err), a = /Audio: (\w+)/.exec(err); res({ v: v && v[1], vInfo: v ? v[2] : '', a: a && a[1] }); };
+    const t = setTimeout(done, 15000);
+    ff.stderr.on('data', d => { err += d; if (err.length > 65536) done(); });
+    ff.on('close', done); ff.on('error', done);
+  });
+}
+async function serveFfmpeg(req, res) {
+  const u = new URL(req.url, ORIGIN).searchParams.get('u') || '';
+  if (!/^https?:\/\//i.test(u)) { res.writeHead(400); return res.end(); }
+  const bin = ffmpegPath();
+  if (!bin) { res.writeHead(501, { 'Content-Type': 'text/plain' }); return res.end('ffmpeg no está disponible'); }
+  const info = await probe(bin, u);
+  if (res.destroyed) return;
+  const vCopy = info.v === 'h264' && !/High 10|4:2:2|4:4:4|10 ?bit/i.test(info.vInfo);
+  const aCopy = info.a === 'aac' || info.a === 'mp3';
+  const args = ['-hide_banner', '-loglevel', 'error', '-user_agent', VLC_UA, '-i', u, '-map', '0:v:0?', '-map', '0:a:0?', '-sn', '-dn']
+    .concat(vCopy ? ['-c:v', 'copy'] : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p'])
+    .concat(aCopy ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k', '-ac', '2'])
+    .concat(['-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', 'pipe:1']);
+  const ff = spawn(bin, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  res.writeHead(200, { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store', 'Accept-Ranges': 'none' });
+  ff.stdout.pipe(res);
+  ff.on('error', () => res.end());
+  ff.on('close', () => res.end());
+  res.on('close', () => { try { ff.kill('SIGKILL'); } catch {} });
+}
+
 function onRequest(req, res) {
   // Solo la propia página: ni otra aplicación ni otra web puede usar este servidor.
   const host = req.headers.host, origin = req.headers.origin;
@@ -71,6 +113,7 @@ function onRequest(req, res) {
   if (origin && origin !== ORIGIN) { res.writeHead(403); return res.end('forbidden'); }
   const p = (req.url || '').split('?')[0];
   if (p === '/api' || p.startsWith('/api/')) return proxyApi(req, res);
+  if (p === '/__ffmpeg' && req.method === 'GET') return serveFfmpeg(req, res);
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
   serveStatic(req, res);
 }
@@ -80,6 +123,12 @@ function allowStreams() {
   if (corsDone) return; corsDone = true;
   const ses = session.fromPartition(PARTITION);
   // Los proveedores esperan un reproductor (VLC), no un navegador: se quitan Origin/Referer/Sec-* y se identifica como VLC, igual que hacen las apps de IPTV.
+  ses.webRequest.onBeforeRequest((d, cb) => {
+    const fromUs = (d.referrer && d.referrer.startsWith(ORIGIN)) || (d.webContents && d.webContents.getURL && d.webContents.getURL().startsWith(ORIGIN));
+    if (fromUs && d.resourceType === 'media' && /^https?:/.test(d.url) && !d.url.startsWith(ORIGIN) && NEEDS_FFMPEG.test(d.url) && ffmpegPath())
+      return cb({ redirectURL: ORIGIN + '/__ffmpeg?u=' + encodeURIComponent(d.url) });
+    cb({});
+  });
   ses.webRequest.onBeforeSendHeaders((d, cb) => {
     const h = d.requestHeaders || {};
     const fromUs = (d.referrer && d.referrer.startsWith(ORIGIN)) || (d.webContents && d.webContents.getURL && d.webContents.getURL().startsWith(ORIGIN));

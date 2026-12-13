@@ -17,6 +17,18 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm install
+      - name: Bajar ffmpeg (para reproducir MKV, AVI y otros formatos en IPTV)
+        shell: bash
+        run: |
+          B=https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1
+          get() { mkdir -p "ffmpeg/$1"; curl -fsSL --retry 3 "$B/ffmpeg-$2.gz" | gunzip > "ffmpeg/$1/$3"; chmod +x "ffmpeg/$1/$3"; }
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            get mac-x64 darwin-x64 ffmpeg
+            get mac-arm64 darwin-arm64 ffmpeg
+          else
+            get win-x64 win32-x64 ffmpeg.exe
+          fi
+          ls -la ffmpeg/*
       - run: npx electron-builder --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

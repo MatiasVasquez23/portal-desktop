@@ -16,18 +16,8 @@ struct HomeView: View {
         NavigationView {
             ScrollView {
                 LazyVGrid(columns: cols, spacing: 14) {
-                    Button { iptv = true } label: {
-                        VStack(spacing: 6) {
-                            Image(systemName: "play.tv.fill").font(.system(size: 32, weight: .bold))
-                            Text("IPTV").font(.subheadline)
-                            Text("Listas M3U, Xtream y Stalker").font(.caption2).foregroundColor(.secondary).lineLimit(1).minimumScaleFactor(0.7)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 100)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
-                    }
-                    .buttonStyle(.plain)
                     ForEach(store.ordered) { s in
-                        Button { open = s } label: {
+                        Button { if s.url == SiteStore.iptv.url { iptv = true } else { open = s } } label: {
                             VStack(spacing: 6) {
                                 Text(String(s.name.prefix(1)).uppercased()).font(.system(size: 34, weight: .bold))
                                 Text((store.isFav(s) ? "★ " : "") + s.name).font(.subheadline).lineLimit(1)
@@ -37,8 +27,9 @@ struct HomeView: View {
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
-                            Button { store.toggleFav(s) } label: { Label(store.isFav(s) ? "Quitar de favoritos" : "Agregar a favoritos", systemImage: store.isFav(s) ? "star.slash" : "star") }
-                            Button(role: .destructive) { store.sites.removeAll { $0.id == s.id } } label: { Label("Quitar", systemImage: "trash") }
+                            if s.url != SiteStore.iptv.url {
+                                Button(role: .destructive) { store.sites.removeAll { $0.id == s.id } } label: { Label("Quitar", systemImage: "trash") }
+                            }
                         }
                     }
                 }
