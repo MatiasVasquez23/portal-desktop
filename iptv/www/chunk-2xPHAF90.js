@@ -1,0 +1,1 @@
+import{Yt as Zc,xr as xy}from"./chunk-Bx6Q9QT0.js";import{k as H}from"./main-YZQ6OYNN.js";var n=(()=>{class e{static ɵfac=function(i){return new(i||e)};static ɵmod=xy({type:e});static ɵinj=Zc({imports:[H]})}return e})();export{n as t};

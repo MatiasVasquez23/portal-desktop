@@ -1,0 +1,1 @@
+import{a as p}from"./chunk-Dz9NFZmT.js";import{a as _,o as g}from"./chunk-DiYEAkfo.js";var s=g.playbackPositions;function n(o){let t=o.getItem(s);try{return t?JSON.parse(t)??{}:{}}catch{return{}}}function P(o,t){let e=n(o);delete e[t],p(e,t),_(e,t),o.setItem(s,JSON.stringify(e))}export{n,s as r,P as t};

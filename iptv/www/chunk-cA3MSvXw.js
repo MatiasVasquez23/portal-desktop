@@ -1,0 +1,1 @@
+var e=`iptvnator-activity-changed`;var n;function i(){return n!==void 0||(n=typeof BroadcastChannel>`u`?null:new BroadcastChannel(e),n&&(n.onmessage=()=>window.dispatchEvent(new Event(e)))),n}function o(){window.dispatchEvent(new Event(e)),i()?.postMessage(null)}function a(t){return i(),window.addEventListener(e,t),()=>window.removeEventListener(e,t)}export{o as n,a as t};

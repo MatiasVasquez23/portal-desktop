@@ -1,0 +1,1 @@
+import{n as s,t as r}from"./chunk-B7bLvSFs.js";function i(t){if(!t)return null;let r=new Date(t);return Number.isNaN(r.getTime())?null:r.toISOString()}function a(t){let r$1=[];for(let o of t){let n=i(o.start),e=i(o.stop);!n||!e||r$1.push(s(r({},o),{start:n,stop:e}))}return r$1}export{a as t};

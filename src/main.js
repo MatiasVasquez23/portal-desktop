@@ -5,6 +5,7 @@ const { spawn, execFile } = require('child_process');
 const { Readable } = require('stream');
 const { ElectronBlocker } = require('@ghostery/adblocker-electron');
 const B = require('./block.js');
+const IPTV = require('./iptv.js');
 
 const REPO = 'MatiasVasquez23/portal-desktop';
 const BAR = 46;
@@ -126,6 +127,35 @@ function openSite(url, name) {
   wc.on('leave-html-full-screen', () => { if (fsBySite) { fsBySite = false; win.setFullScreen(false); } });
   wc.on('page-title-updated', (e, t) => { e.preventDefault(); win && win.setTitle((siteName ? siteName + ' — ' : '') + t); });
   hideMenu(wc, () => siteUrl);
+  win.contentView.addChildView(siteView);
+  win.contentView.addChildView(barView);
+  homeView.setVisible(false);
+  layout();
+  wc.loadURL(url);
+  if (palette) barView.webContents.send('palette', palette);
+  sendBar();
+  wc.focus();
+}
+
+// IPTV (IPTVnator dentro de Portal): vista propia, sin las reglas de páginas de Portal (es una app local, no un sitio).
+async function openIptv() {
+  if (!win) return;
+  let url;
+  try { url = await IPTV.start(); } catch (e) { console.error('IPTV no pudo iniciar:', e.message); if (barView) barView.webContents.send('bar-note', { text: 'IPTV no pudo iniciar', host: '', url: '', at: Date.now() }); return; }
+  if (!win) return;
+  closeSite(false);
+  if (barView) barView.webContents.send('split-state', { panes: [] });
+  siteUrl = url; blockedCount = 0; landing = false; siteName = 'IPTV';
+  siteView = new WebContentsView({ webPreferences: { partition: IPTV.PARTITION, contextIsolation: true, sandbox: true, nodeIntegration: false } });
+  const wc = siteView.webContents;
+  wc.setWindowOpenHandler((d) => { if (/^https?:/i.test(d.url)) shell.openExternal(d.url); return { action: 'deny' }; });
+  const stay = (e, u) => { if (!u.startsWith(IPTV.ORIGIN + '/')) { e.preventDefault(); if (/^https?:/i.test(u)) shell.openExternal(u); } };
+  wc.on('will-navigate', stay);
+  wc.on('will-redirect', stay);
+  ['did-navigate', 'did-navigate-in-page', 'page-title-updated', 'did-start-loading', 'did-stop-loading'].forEach(ev => wc.on(ev, sendBar));
+  wc.on('enter-html-full-screen', () => { fsBySite = true; win.setFullScreen(true); });
+  wc.on('leave-html-full-screen', () => { if (fsBySite) { fsBySite = false; win.setFullScreen(false); } });
+  wc.on('page-title-updated', (e) => { e.preventDefault(); win && win.setTitle('Portal — IPTV'); });
   win.contentView.addChildView(siteView);
   win.contentView.addChildView(barView);
   homeView.setVisible(false);
@@ -369,6 +399,7 @@ ipcMain.on('pane', (_e, a, i, v) => {
 
 // ---- IPC ----
 ipcMain.on('open-site', (_e, url, name) => openSite(String(url), String(name || '')));
+ipcMain.on('open-iptv', () => openIptv());
 ipcMain.on('theme', (_e, t) => { nativeTheme.themeSource = ['light', 'dark'].includes(t) ? t : 'system'; });
 ipcMain.on('palette', (_e, p) => { palette = p; if (barView) barView.webContents.send('palette', p); });
 ipcMain.on('bar', (_e, a) => {
@@ -628,7 +659,7 @@ app.whenReady().then(async () => {
 });
 app.on('window-all-closed', () => app.quit());
 if (process.env.PORTAL_TEST) global.__portalReport = () => copyReport();
-if (process.env.PORTAL_TEST) global.__portal = { get win() { return win; }, get home() { return homeView; }, get bar() { return barView; }, get site() { return siteView; }, openSite, closeSite, openSplit, B, get panes() { return panes; }, PICK_JS, cfgRef: () => cfg };
+if (process.env.PORTAL_TEST) global.__portal = { openIptv, get win() { return win; }, get home() { return homeView; }, get bar() { return barView; }, get site() { return siteView; }, openSite, closeSite, openSplit, B, get panes() { return panes; }, PICK_JS, cfgRef: () => cfg };
 if (process.env.PORTAL_TEST) {
   global.__portalState = () => ({ ready: blockReady, ghost: !!blocker, blocked: blockedCount });
   if (process.env.PORTAL_DRIVER) app.whenReady().then(() => require(process.env.PORTAL_DRIVER));

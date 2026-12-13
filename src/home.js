@@ -165,6 +165,7 @@ function buildItems() {
   items = [];
   if (last) items.push({ name: 'Continuar', sub: last.name + ' · ' + hostOf(last.url), glyph: '↻', color: COLORS[7], act: () => openSite(last.url, last.name, last.color), resume: true, big: last.name });
   sites.forEach((s, i) => items.push({ name: s.name || nameOf(s.url), sub: hostOf(s.url), glyph: (s.name || nameOf(s.url)).charAt(0).toUpperCase(), color: COLORS[((s.color % 8) + 8) % 8], act: () => openSite(s.url, s.name || nameOf(s.url), s.color), remove: () => removeSite(i) }));
+  items.push({ name: 'IPTV', sub: 'Listas M3U, Xtream y Stalker', glyph: '▶', color: COLORS[3], act: () => window.portal.openIptv() });
   if (owner) items.push({ name: 'Agregar sitio', sub: 'Con un link', glyph: '+', color: COLORS[7], act: addSite, plus: true });
 }
 function openSite(url, name, color) {

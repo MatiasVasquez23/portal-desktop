@@ -1,0 +1,4 @@
+Esta carpeta contiene IPTVnator (https://github.com/4gray/iptvnator), de Sergej (4gray), con licencia MIT
+(ver LICENSE-IPTVnator-MIT.txt). Portal lo ejecuta tal cual, dentro de la app, sin servidor externo.
+IPTVnator solo reproduce las listas que cada persona carga: no incluye canales ni contenido.
+En Portal aparece como "IPTV", sin el nombre ni el logo de IPTVnator (ver TRADEMARK.md del proyecto original).

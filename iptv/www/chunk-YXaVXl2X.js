@@ -1,0 +1,1 @@
+import{r as H}from"./chunk-YmZyZBxf.js";function i(r){let o=H();return o===`iptvnator`?r:`${o}:${r}`}export{i as t};

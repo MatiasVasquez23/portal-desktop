@@ -1,0 +1,1 @@
+var r=/* @__PURE__ */ new Map([[`artplayer`,()=>import(`./chunk-C6gXZtMv.js`)],[`html5`,()=>import(`./chunk-B1hYE2mU.js`)],[`videojs`,()=>import(`./chunk-BQV2coWf.js`)]]);function n(e){return r.get(e)?.()}function i(){return Promise.all(Array.from(r.values(),e=>e()))}export{n,i as t};
