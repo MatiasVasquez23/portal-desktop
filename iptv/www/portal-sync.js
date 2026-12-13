@@ -7,6 +7,14 @@
   var owner = ck('portal_owner'); API = ck('portal_sync_api') || API;
   var STATE = 'portal.sync.state', DBS = /^(iptvnator|ngStorage)$/, SKIP = /^(portal\.sync|workspace-last-restorable-route)/;
   var busy = false;
+  // Aviso breve en pantalla: así se ve qué hace la sincronización (nada queda en silencio).
+  function note(text) {
+    try {
+      var d = document.getElementById('portal-sync-note');
+      if (!d) { d = document.createElement('div'); d.id = 'portal-sync-note'; d.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483647;background:#111c;color:#fff;font:14px system-ui,sans-serif;padding:10px 16px;border-radius:10px;max-width:90vw;text-align:center;pointer-events:none'; (document.body || document.documentElement).appendChild(d); }
+      d.textContent = text; d.style.display = 'block'; clearTimeout(d._t); d._t = setTimeout(function () { d.style.display = 'none'; }, 6000);
+    } catch (e) {}
+  }
 
   function readState() { try { return JSON.parse(localStorage.getItem(STATE)) || { v: 0, h: '' }; } catch (e) { return { v: 0, h: '' }; } }
   function writeState(s) { try { localStorage.setItem(STATE, JSON.stringify(s)); } catch (e) {} }
@@ -95,11 +103,15 @@
       var pull = meta.v > st.v && (!owner || h === st.h || (st.v === 0 && count(snap) === 0));
       if (pull) {
         var full = await (await fetch(API, { cache: 'no-store' })).json();
-        if (full.data) { await apply(JSON.parse(await unpack(full.data))); writeState({ v: full.v, h: hash(JSON.stringify(await snapshot())) }); location.reload(); return; }
+        if (full.data) { await apply(JSON.parse(await unpack(full.data))); writeState({ v: full.v, h: hash(JSON.stringify(await snapshot())) }); note('Playlists actualizadas desde tu otro aparato'); setTimeout(function () { location.reload(); }, 800); return; }
+      } else if (!owner && count(snap) > 0 && meta.v === 0) {
+        note('Para que tus otros aparatos reciban estas playlists, ingresa tu código de dueño en Portal');
       } else if (owner && h !== st.h && (count(snap) > 0 || st.v > 0)) {
         var v = Date.now();
         var r = await fetch(API, { method: 'PUT', headers: { 'X-Owner-Key': owner, 'Content-Type': 'application/json' }, body: JSON.stringify({ v: v, data: await pack(json) }) });
-        if (r.ok) writeState({ v: v, h: h });
+        if (r.ok) { writeState({ v: v, h: h }); note('Playlists guardadas: tus otros aparatos las recibirán'); }
+        else if (r.status === 403) note('Código de dueño no válido: vuelve a ingresarlo en Portal para sincronizar');
+        else note('No pude sincronizar las playlists (error ' + r.status + ')');
       }
     } catch (e) { try { localStorage.setItem('portal.sync.err', String((e && e.message) || e)); } catch (x) {} }
     busy = false;
