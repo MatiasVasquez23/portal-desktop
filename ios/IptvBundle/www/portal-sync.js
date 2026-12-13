@@ -5,7 +5,7 @@
   var API = 'https://arnkorlffgghzwfqegts.supabase.co/functions/v1/portal-iptv';
   function ck(n) { var m = document.cookie.match(new RegExp('(?:^|; )' + n + '=([^;]*)')); return m ? decodeURIComponent(m[1]) : ''; }
   var owner = ck('portal_owner'); API = ck('portal_sync_api') || API;
-  var STATE = 'portal.sync.state', DBS = /^(iptvnator|ngStorage)$/, SKIP = /^(portal\.sync|workspace-last-restorable-route)/;
+  var STATE = 'portal.sync.state', DBS = /^(iptvnator|ngStorage)$/, SKIP = /^(portal\.sync|workspace-last-restorable-route|volume|playlist-switcher:|xtream-(collection-items|recent-items|playback-positions)|.*(position|recent|history|progress|last-|lastplayed|resume|cache|epg).*)/i;
   var busy = false;
   // Aviso breve en pantalla: así se ve qué hace la sincronización (nada queda en silencio).
   function note(text) {
@@ -78,7 +78,7 @@
     var k, i;
     var del = []; for (i = 0; i < localStorage.length; i++) { k = localStorage.key(i); if (!SKIP.test(k) && !(k in snap.ls)) del.push(k); }
     del.forEach(function (x) { localStorage.removeItem(x); });
-    for (k in snap.ls) localStorage.setItem(k, snap.ls[k]);
+    for (k in snap.ls) if (!SKIP.test(k)) localStorage.setItem(k, snap.ls[k]);
     for (var name in snap.idb) {
       var have = await names();
       for (var t = 0; t < 30 && have.indexOf(name) < 0 && name === 'iptvnator'; t++) { await new Promise(function (r) { setTimeout(r, 500); }); have = await names(); }
@@ -103,15 +103,23 @@
       var pull = meta.v > st.v && (!owner || h === st.h || (st.v === 0 && count(snap) === 0));
       if (pull) {
         var full = await (await fetch(API, { cache: 'no-store' })).json();
-        if (full.data) { await apply(JSON.parse(await unpack(full.data))); writeState({ v: full.v, h: hash(JSON.stringify(await snapshot())) }); note('Playlists actualizadas desde tu otro aparato'); setTimeout(function () { location.reload(); }, 800); return; }
+        if (full.data) {
+          await apply(JSON.parse(await unpack(full.data))); writeState({ v: full.v, h: hash(JSON.stringify(await snapshot())) });
+          // Recargar solo cuando no se está viendo nada (nunca cortar una película ni una serie).
+          var wait = setInterval(function () {
+            var vids = document.querySelectorAll('video'), busyVid = false;
+            for (var i = 0; i < vids.length; i++) if (!vids[i].paused || vids[i].currentTime > 0) busyVid = true;
+            if (!busyVid) { clearInterval(wait); note('Playlists actualizadas desde tu otro aparato'); setTimeout(function () { location.reload(); }, 800); }
+          }, 3000);
+          busy = false; return;
+        }
       } else if (!owner && count(snap) > 0 && meta.v === 0) {
-        note('Para que tus otros aparatos reciban estas playlists, ingresa tu código de dueño en Portal');
+        if (!localStorage.getItem('portal.sync.hint')) { localStorage.setItem('portal.sync.hint', '1'); note('Para que tus otros aparatos reciban estas playlists, ingresa tu código de dueño en Portal'); }
       } else if (owner && h !== st.h && (count(snap) > 0 || st.v > 0)) {
         var v = Date.now();
         var r = await fetch(API, { method: 'PUT', headers: { 'X-Owner-Key': owner, 'Content-Type': 'application/json' }, body: JSON.stringify({ v: v, data: await pack(json) }) });
-        if (r.ok) { writeState({ v: v, h: h }); note('Playlists guardadas: tus otros aparatos las recibirán'); }
-        else if (r.status === 403) note('Código de dueño no válido: vuelve a ingresarlo en Portal para sincronizar');
-        else note('No pude sincronizar las playlists (error ' + r.status + ')');
+        if (r.ok) { writeState({ v: v, h: h }); }
+        else if (r.status === 403) { if (!sessionStorage.getItem('portal.sync.bad')) { sessionStorage.setItem('portal.sync.bad', '1'); note('Código de dueño no válido: vuelve a ingresarlo en Portal para sincronizar'); } }
       }
     } catch (e) { try { localStorage.setItem('portal.sync.err', String((e && e.message) || e)); } catch (x) {} }
     busy = false;
