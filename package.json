@@ -1,7 +1,7 @@
 {
   "name": "portal-desktop",
   "productName": "Portal",
-  "version": "1.8.5",
+  "version": "1.8.6",
   "description": "Portal: abre cualquier página como una app",
   "author": "Matías Vásquez Gatica",
   "main": "src/main.js",

@@ -182,7 +182,7 @@ function buildItems() {
   if (last) items.push({ name: 'Continuar', sub: last.name + ' · ' + hostOf(last.url), glyph: '↻', color: COLORS[7], act: () => openSite(last.url, last.name, last.color), resume: true, big: last.name });
   // Los favoritos van siempre primero (en el orden en que el dueño los marcó); después el resto, en el orden de la lista.
   const all = sites.map((s, i) => ({ url: s.url, key: favKey(s.url), item: { name: s.name || nameOf(s.url), sub: hostOf(s.url), glyph: (s.name || nameOf(s.url)).charAt(0).toUpperCase(), color: COLORS[((s.color % 8) + 8) % 8], act: () => openSite(s.url, s.name || nameOf(s.url), s.color), remove: () => removeSite(i), url: s.url } }));
-  all.push({ url: FAV_IPTV, key: FAV_IPTV, item: { name: 'IPTV', sub: 'Listas M3U, Xtream y Stalker', glyph: '▶', color: COLORS[3], act: () => window.portal.openIptv(), url: FAV_IPTV } });
+  all.push({ url: FAV_IPTV, key: FAV_IPTV, item: { name: 'IPTV', sub: 'Listas M3U, Xtream y Stalker', glyph: '▶', color: COLORS[3], act: () => window.portal.openIptv(owner), url: FAV_IPTV } });
   const fav = all.filter(x => favs.includes(x.key)).sort((a, b) => favs.indexOf(a.key) - favs.indexOf(b.key));
   fav.concat(all.filter(x => !favs.includes(x.key))).forEach(x => { x.item.fav = favs.includes(x.key); items.push(x.item); });
   if (owner) items.push({ name: 'Agregar sitio', sub: 'Con un link', glyph: '+', color: COLORS[7], act: addSite, plus: true });

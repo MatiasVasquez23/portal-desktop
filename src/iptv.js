@@ -217,9 +217,9 @@ function allowStreams() {
     const fromUs = (d.referrer && d.referrer.startsWith(ORIGIN)) || (d.webContents && d.webContents.getURL && d.webContents.getURL().startsWith(ORIGIN));
     if (!fromUs || d.url.startsWith(ORIGIN) || !/^https?:/.test(d.url)) return cb({ responseHeaders: h });
     for (const k of Object.keys(h)) if (/^access-control-/i.test(k)) delete h[k];
-    h['Access-Control-Allow-Origin'] = [ORIGIN];
+    h['Access-Control-Allow-Origin'] = ['*'];   // tras un redirect a otro servidor el origen pasa a ser "nulo": solo '*' lo acepta (la app nativa lo trata igual)
     h['Access-Control-Expose-Headers'] = ['Content-Length, Content-Range, Accept-Ranges, Content-Type'];
-    if (d.method === 'OPTIONS') { h['Access-Control-Allow-Headers'] = ['*']; h['Access-Control-Allow-Methods'] = ['GET, HEAD, OPTIONS']; return cb({ responseHeaders: h, statusLine: 'HTTP/1.1 204 No Content' }); }
+    if (d.method === 'OPTIONS') { h['Access-Control-Allow-Headers'] = ['*']; h['Access-Control-Allow-Methods'] = ['GET, HEAD, POST, PUT, DELETE, OPTIONS']; return cb({ responseHeaders: h, statusLine: 'HTTP/1.1 204 No Content' }); }
     cb({ responseHeaders: h });
   });
 }

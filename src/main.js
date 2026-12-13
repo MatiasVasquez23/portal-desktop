@@ -138,7 +138,7 @@ function openSite(url, name) {
 }
 
 // IPTV (IPTVnator dentro de Portal): vista propia, sin las reglas de páginas de Portal (es una app local, no un sitio).
-async function openIptv() {
+async function openIptv(code) {
   if (!win) return;
   let url;
   try { url = await IPTV.start(); } catch (e) { console.error('IPTV no pudo iniciar:', e.message); if (barView) barView.webContents.send('bar-note', { text: 'IPTV no pudo iniciar', host: '', url: '', at: Date.now() }); return; }
@@ -160,6 +160,13 @@ async function openIptv() {
   win.contentView.addChildView(barView);
   homeView.setVisible(false);
   layout();
+  // El código de dueño llega a la página IPTV por una cookie local: así ese aparato sube sus cambios y los demás los reciben.
+  try {
+    const ck = session.fromPartition(IPTV.PARTITION).cookies;
+    if (code) await ck.set({ url: IPTV.ORIGIN, name: 'portal_owner', value: encodeURIComponent(String(code)), expirationDate: Math.floor(Date.now() / 1000) + 86400 * 365 });
+    else await ck.remove(IPTV.ORIGIN, 'portal_owner');
+    if (process.env.PORTAL_SYNC_API) await ck.set({ url: IPTV.ORIGIN, name: 'portal_sync_api', value: encodeURIComponent(process.env.PORTAL_SYNC_API) });
+  } catch {}
   wc.loadURL(url);
   if (palette) barView.webContents.send('palette', palette);
   sendBar();
@@ -399,7 +406,7 @@ ipcMain.on('pane', (_e, a, i, v) => {
 
 // ---- IPC ----
 ipcMain.on('open-site', (_e, url, name) => openSite(String(url), String(name || '')));
-ipcMain.on('open-iptv', () => openIptv());
+ipcMain.on('open-iptv', (_e, code) => openIptv(code ? String(code).slice(0, 64) : ''));
 ipcMain.on('theme', (_e, t) => { nativeTheme.themeSource = ['light', 'dark'].includes(t) ? t : 'system'; });
 ipcMain.on('palette', (_e, p) => { palette = p; if (barView) barView.webContents.send('palette', p); });
 ipcMain.on('bar', (_e, a) => {

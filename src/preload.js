@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 const on = (ch, cb) => ipcRenderer.on(ch, (_e, v) => cb(v));
 contextBridge.exposeInMainWorld('portal', {
   open: (url, name) => ipcRenderer.send('open-site', url, name),
-  openIptv: () => ipcRenderer.send('open-iptv'),
+  openIptv: code => ipcRenderer.send('open-iptv', code),
   theme: t => ipcRenderer.send('theme', t),
   palette: p => ipcRenderer.send('palette', p),
   version: () => ipcRenderer.invoke('app-version'),
