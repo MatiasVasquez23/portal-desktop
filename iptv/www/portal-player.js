@@ -113,3 +113,16 @@
   ['mousemove', 'keydown', 'touchstart', 'click'].forEach(function (e) { document.addEventListener(e, function () { lastMove = Date.now(); }, true); });
   setInterval(tick, 1000);
 })();
+
+// Portal: el reproductor del IPTV rechazaba .mkv/.avi (canPlayType vacío en Electron) antes de pedir el video.
+// Como Portal convierte esos formatos con ffmpeg, se declaran reproducibles.
+(function () {
+  try {
+    var cp = HTMLMediaElement.prototype.canPlayType;
+    HTMLMediaElement.prototype.canPlayType = function (t) {
+      var r = cp.call(this, t);
+      if (!r && /matroska|mkv|msvideo|avi|x-ms-wmv|x-flv|quicktime/i.test(String(t))) return 'maybe';
+      return r;
+    };
+  } catch (e) {}
+})();
