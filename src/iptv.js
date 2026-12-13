@@ -23,9 +23,9 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 async function startBackend() {
   childPort = await freePort();
   const dir = path.join(root(), 'backend');
-  child = spawn(process.execPath, [path.join(dir, 'main.cjs')], {
+  child = spawn(process.execPath, ['--max-old-space-size=4096', path.join(dir, 'main.cjs')], {
     stdio: 'ignore', windowsHide: true,
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', PORT: String(childPort), HOST: '127.0.0.1', CLIENT_URL: ORIGIN, IPTVNATOR_PROXY_ALLOW_PRIVATE_NETWORKS: '1', NODE_PATH: path.join(dir, 'stubs') }
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', PORT: String(childPort), HOST: '127.0.0.1', CLIENT_URL: ORIGIN, IPTVNATOR_PROXY_ALLOW_PRIVATE_NETWORKS: '1', IPTVNATOR_MAX_PROVIDER_RESPONSE_MB: '1024', NODE_PATH: path.join(dir, 'stubs') }
   });
   child.on('exit', () => { child = null; });
   for (let i = 0; i < 80; i++) {            // hasta ~8 s
