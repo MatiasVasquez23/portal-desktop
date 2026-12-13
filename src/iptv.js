@@ -66,7 +66,8 @@ function proxyApi(req, res) {
 
 // ---- Todo video directo pasa por ffmpeg (incluido en la app): copia lo que el navegador ya entiende y convierte solo lo que no
 // (audio Dolby/DTS/MP2, HEVC, 10 bits, MKV/AVI/TS…). Así el audio y el video suenan y se ven igual que en un reproductor nativo. ----
-const VLC_UA = 'VLC/3.0.18 LibVLC/3.0.18';
+// El proveedor limita a ~2 Mbps a cualquier cliente salvo a mpv (el reproductor de la app nativa), que recibe ~16 Mbps: se presenta igual que mpv.
+const VLC_UA = 'mpv/0.38.0';
 const dirName = () => `${process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : 'linux'}-${process.arch}`;
 function ffmpegPath() {
   if (process.env.PORTAL_FFMPEG) return process.env.PORTAL_FFMPEG;
@@ -82,9 +83,10 @@ function logFf(msg) {
   } catch {}
 }
 // Mira qué trae el video (contenedor y códecs) con una lectura corta.
+const dlUrl = u => ORIGIN + '/__dl?u=' + encodeURIComponent(u);
 function probe(bin, url) {
   return new Promise(res => {
-    const ff = spawn(bin, ['-hide_banner', '-user_agent', VLC_UA, '-rw_timeout', '10000000', '-analyzeduration', '2000000', '-probesize', '3000000', '-i', url], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+    const ff = spawn(bin, ['-hide_banner', '-user_agent', VLC_UA, '-rw_timeout', '10000000', '-analyzeduration', '2000000', '-probesize', '3000000', '-i', dlUrl(url)], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
     let err = '', end = false;
     const done = () => {
       if (end) return; end = true; clearTimeout(t); try { ff.kill('SIGKILL'); } catch {}
@@ -121,7 +123,7 @@ const MP4_FMT = /mov,mp4|mp4|m4a|3gp/;
 const ST = { 'Accept-Ranges': 'bytes' };
 // Si ya viene en MP4 con H.264 + AAC/MP3, se entrega tal cual (con búsqueda de tiempo y sin gastar CPU).
 const finalHost = new Map();   // dirección original -> dirección final que respondió (así todas las lecturas del mismo video van al mismo servidor)
-function passthrough(req, res, url, hops = 0, attempt = 0, orig = url) {
+function passthroughRaw(req, res, url, hops = 0, attempt = 0, orig = url) {
   let u; try { u = new URL(url); } catch { res.writeHead(400); return res.end(); }
   const h = { 'User-Agent': VLC_UA, Accept: '*/*' };
   if (req.headers.range) h.Range = req.headers.range;
@@ -130,12 +132,12 @@ function passthrough(req, res, url, hops = 0, attempt = 0, orig = url) {
     if (res.destroyed || res.headersSent || attempt >= 3) return false;
     logFf(`reproducción directa: ${why}, se reintenta (${attempt + 1}) ${pxSafe(orig)}`);
     finalHost.delete(orig);
-    setTimeout(() => passthrough(req, res, orig, 0, attempt + 1, orig), 900 + attempt * 600);
+    setTimeout(() => passthroughRaw(req, res, orig, 0, attempt + 1, orig), 900 + attempt * 600);
     return true;
   };
   if (hops === 0 && attempt === 0) { const f = finalHost.get(orig); if (f && Date.now() - f.t < 120000) { url = f.url; try { u = new URL(url); } catch {} } }
   const up = lib.request(u, { method: 'GET', headers: h }, r => {
-    if ([301, 302, 303, 307, 308].includes(r.statusCode) && r.headers.location && hops < 6) { r.resume(); return passthrough(req, res, new URL(r.headers.location, u).href, hops + 1, attempt, orig); }
+    if ([301, 302, 303, 307, 308].includes(r.statusCode) && r.headers.location && hops < 6) { r.resume(); return passthroughRaw(req, res, new URL(r.headers.location, u).href, hops + 1, attempt, orig); }
     if ((r.statusCode === 403 || r.statusCode === 429 || r.statusCode >= 500) && retry('HTTP ' + r.statusCode + ' ' + u.host)) { r.resume(); return; }
     if (r.statusCode < 300) finalHost.set(orig, { url: u.href, t: Date.now() });
     const oh = { ...r.headers }; delete oh['set-cookie'];
@@ -146,6 +148,103 @@ function passthrough(req, res, url, hops = 0, attempt = 0, orig = url) {
   res.on('close', () => up.destroy());
   up.end();
 }
+
+// ---- Descarga en paralelo ----
+// Este proveedor limita cada conexión a ~2 Mbps (las que caen "sin límite" son pocas y al azar), pero deja abrir varias a la vez:
+// ocho conexiones juntas alcanzan para video 4K. El video se pide por trozos en paralelo y se entrega en orden, con soporte de saltos (Range).
+const DL_CONNS = 20;
+const dlMeta = new Map();
+function dlRequest(url, from, to, hops, jar, hold) {
+  return new Promise((resolve, reject) => {
+    let u; try { u = new URL(url); } catch (e) { return reject(e); }
+    if (hops > 6) return reject(new Error('demasiadas redirecciones'));
+    const lib = u.protocol === 'https:' ? require('https') : http;
+    const h = { 'User-Agent': VLC_UA, Accept: '*/*', Connection: 'close', Range: `bytes=${from}-${to}` };
+    if (jar.length) h.Cookie = jar.join('; ');
+    const rq = lib.request(u, { method: 'GET', headers: h, rejectUnauthorized: false }, r => {
+      for (const c of [].concat(r.headers['set-cookie'] || [])) jar.push(c.split(';')[0]);
+      if ([301, 302, 303, 307, 308].includes(r.statusCode) && r.headers.location) { r.resume(); return resolve(dlRequest(new URL(r.headers.location, u).href, from, to, hops + 1, jar, hold)); }
+      const chunks = []; let n = 0; const t0 = Date.now();
+      r.on('data', d => { chunks.push(d); n += d.length; });
+      r.on('end', () => resolve({ status: r.statusCode, headers: r.headers, body: Buffer.concat(chunks, n), final: u.href }));
+      r.on('error', e => { e.msg2 = `tras ${n} bytes, ${Date.now() - t0} ms (status ${r.statusCode})`; reject(e); }); r.on('aborted', () => reject(new Error('conexión cortada')));
+    });
+    if (hold) hold.add(rq);
+    rq.setTimeout(20000, () => rq.destroy(new Error('ETIMEDOUT')));
+    const tq = Date.now();
+    rq.on('error', e => { e.msg2 = (e.msg2 || '') + ` [req ${Date.now() - tq} ms, ${e.syscall || ''} ${hold ? hold.size : '-'} act]`; reject(e); }); rq.end();
+  });
+}
+async function dlMetaFor(url) {
+  const c = dlMeta.get(url);
+  if (c && Date.now() - c.t < 300000) return c.p;
+  const p = (async () => {
+    for (let i = 0; i < 4; i++) {
+      try {
+        const jar = [];
+        const r = await dlRequest(url, 0, 0, 0, jar);
+        const cr = /\/(\d+)$/.exec(String(r.headers['content-range'] || ''));
+        if (r.status === 206 && cr) return { final: r.final, total: +cr[1], type: r.headers['content-type'] || 'application/octet-stream', jar };
+        if (r.status === 200) return null;                       // no admite rangos
+      } catch {}
+      await sleepMs(700);
+    }
+    return null;
+  })();
+  dlMeta.set(url, { t: Date.now(), p });
+  if (dlMeta.size > 100) dlMeta.delete(dlMeta.keys().next().value);
+  const m = await p; if (!m) dlMeta.delete(url);
+  return m;
+}
+async function dlChunk(m, url, a, b, isClosed, hold) {
+  for (let t = 0; t < 5 && !isClosed(); t++) {
+    try {
+      const r = await dlRequest(m.final, a, b, 0, m.jar.slice(), hold);
+      if ((r.status === 206 || r.status === 200) && r.body.length === b - a + 1) return r.body;
+      logFf(`trozo ${a}-${b}: HTTP ${r.status} (${r.body.length} bytes), se reintenta`);
+    } catch (e) { if (isClosed()) break; logFf(`trozo ${a}-${b}: ${e.code || e.message} ${e.msg2 || ''}, se reintenta`); }
+    await sleepMs(400 + t * 600);
+    if (t === 1) { dlMeta.delete(url); const nm = await dlMetaFor(url); if (nm) { m.final = nm.final; m.jar = nm.jar; } }
+  }
+  throw new Error('trozo fallido');
+}
+async function serveDl(req, res, url) {
+  const m = await dlMetaFor(url);
+  if (res.destroyed) return;
+  if (!m) return passthroughRaw(req, res, url);
+  let start = 0, end = m.total - 1, partial = false;
+  const rg = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+  if (rg && (rg[1] !== '' || rg[2] !== '')) {
+    partial = true;
+    if (rg[1] === '') start = Math.max(0, m.total - +rg[2]);
+    else { start = +rg[1]; if (rg[2] !== '') end = Math.min(end, +rg[2]); }
+  }
+  if (start > end || start >= m.total) { res.writeHead(416, { 'Content-Range': `bytes */${m.total}` }); return res.end(); }
+  const hdr = { 'Content-Type': m.type, 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1, 'Cache-Control': 'no-store' };
+  if (partial) { hdr['Content-Range'] = `bytes ${start}-${end}/${m.total}`; res.writeHead(206, hdr); } else res.writeHead(200, hdr);
+  if (req.method === 'HEAD') return res.end();
+  let pos = start, nextIdx = 0, nextW = 0, inflight = 0, waiting = false, closed = false, wrote = 0; const tS = Date.now();
+  const ready = new Map();
+  const hold = new Set();
+  res.on('close', () => { logFf(`dl ${pxSafe(url).slice(-40)} rango ${start}-${end} entregó ${(wrote / 1048576).toFixed(1)} MB en ${((Date.now() - tS) / 1000).toFixed(1)} s`); closed = true; ready.clear(); for (const q of hold) { try { q.destroy(); } catch {} } hold.clear(); });
+  const sizeOf = i => (i < 6 ? 262144 : 1048576);
+  const fail = () => { if (!closed) { closed = true; logFf('descarga en paralelo: no se pudo continuar ' + pxSafe(url)); res.destroy(); } };
+  const pump = () => {
+    if (closed) return;
+    while (ready.has(nextW)) {
+      const b = ready.get(nextW); ready.delete(nextW); nextW++;
+      wrote += b.length; if (res.write(b) === false) { waiting = true; res.once('drain', () => { waiting = false; pump(); }); break; }
+    }
+    while (!closed && !waiting && inflight < DL_CONNS && pos <= end && inflight + ready.size < DL_CONNS + 10) {
+      const i = nextIdx++, a = pos, b = Math.min(end, a + sizeOf(i) - 1);
+      pos = b + 1; inflight++;
+      dlChunk(m, url, a, b, () => closed, hold).then(buf => { inflight--; if (!closed) { ready.set(i, buf); pump(); } }, () => { inflight--; if (!closed) fail(); });
+    }
+    if (!closed && pos > end && inflight === 0 && ready.size === 0 && nextW === nextIdx) { closed = true; res.end(); }
+  };
+  pump();
+}
+function passthrough(req, res, url) { return serveDl(req, res, url); }
 // Muchos proveedores IPTV dejan abrir una sola conexión a la vez por cuenta: si se abren varias seguidas (sonda, video, lecturas previas),
 // las rechazan (403 / conexión cortada). Aquí solo hay un video por proveedor a la vez, y se espera un poco a que el proveedor suelte la anterior.
 const gate = new Map();
@@ -184,7 +283,10 @@ async function probeCached(bin, u) {
 }
 // mode: auto (copia lo que se pueda), remux (siempre pasa por ffmpeg), sw (recodifica video y audio: máxima compatibilidad)
 function decide(info, mode) {
-  const vOk = mode !== 'sw' && info.v === 'h264' && !/High 10|High 4:2:2|High 4:4:4|10 ?bit|yuv4(22|44)|p10|p12/i.test(info.vInfo);
+  // HEVC: Chromium lo decodifica con la tarjeta de video, así que en modo automático se entrega tal cual (sin recodificar).
+  // Si ese equipo no puede, el reproductor pasa solo al modo siguiente, que sí lo convierte.
+  const hevcOk = mode === 'auto' && info.v === 'hevc';
+  const vOk = hevcOk || (mode !== 'sw' && info.v === 'h264' && !/High 10|High 4:2:2|High 4:4:4|10 ?bit|yuv4(22|44)|p10|p12/i.test(info.vInfo));
   const aOk = mode !== 'sw' && (!info.a || info.a === 'aac' || info.a === 'mp3');
   const pass = mode === 'auto' && MP4_FMT.test(info.fmt) && vOk && aOk && !!info.fmt;
   return { vOk, aOk, pass };
@@ -209,12 +311,13 @@ async function serveFfmpeg(req, res) {
   const { vOk, aOk, pass } = decide(info, mode);
   if (!ss) logFf(`${u.replace(/[?#].*/, '').slice(-60)} fmt=${info.fmt} v=${info.v}${vOk ? '' : '*'} a=${info.a}${aOk ? '' : '*'} h=${info.h} modo=${mode} dur=${Math.round(info.dur)}`);
   if (pass) return passthrough(req, res, u);
-  const hwdec = [];
+  // Decodificación por la tarjeta de video (si existe) para que 4K/HEVC alcance tiempo real; si no hay, ffmpeg usa la CPU solo.
+  const hwdec = (mode !== 'sw' && !vOk && process.platform === 'win32') ? ['-hwaccel', 'auto'] : (mode !== 'sw' && !vOk && process.platform === 'darwin') ? ['-hwaccel', 'videotoolbox'] : [];
   const args = ['-hide_banner', '-loglevel', 'warning', '-nostdin', '-user_agent', VLC_UA,
     '-rw_timeout', '10000000', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5',
     '-fflags', '+genpts+discardcorrupt', '-analyzeduration', '2000000', '-probesize', '3000000'].concat(hwdec)
-    .concat((ss ? ['-ss', String(ss)] : []).concat(['-i', u]), ['-map', '0:v:0?', '-map', '0:a:0?', '-sn', '-dn']);
-  if (vOk) args.push('-c:v', 'copy');
+    .concat((ss ? ['-ss', String(ss)] : []).concat(['-i', dlUrl(u)]), ['-map', '0:v:0?', '-map', '0:a:0?', '-sn', '-dn']);
+  if (vOk) { args.push('-c:v', 'copy'); if (info.v === 'hevc') args.push('-tag:v', 'hvc1'); }
   else {
     const enc = await pickEncoder(bin);
     if (res.destroyed) return;
@@ -235,9 +338,10 @@ async function serveFfmpeg(req, res) {
     if (res.destroyed) { leave(); return; }
     ff = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let errTxt = ''; ff.stderr.on('data', d => { if (errTxt.length < 4000) errTxt += d; });
-    const t0 = Date.now();
+    const t0 = Date.now(); let nb = 0, tl = t0;
     ff.stdout.on('data', d => {
       if (res.destroyed) return;
+      nb += d.length; if (Date.now() - tl > 5000) { logFf(`ffmpeg enviado ${(nb / 1048576).toFixed(1)} MB en ${Math.round((Date.now() - t0) / 1000)} s`); tl = Date.now(); }
       if (!sent) { sent = true; logFf(`ffmpeg primer dato en ${Date.now() - t0} ms (modo=${mode}${ss ? ' ss=' + Math.floor(ss) : ''}${attempt ? ' intento=' + (attempt + 1) : ''})`); res.writeHead(200, { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store' }); }
       if (res.write(d) === false) { ff.stdout.pause(); res.once('drain', () => ff.stdout.resume()); }
     });
@@ -284,7 +388,7 @@ function pxFetch(req, res, url, hops, jar) {
     for (const k of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag']) if (r.headers[k]) oh[k] = r.headers[k];
     oh['Cache-Control'] = 'no-store';
     if (looksHls && code < 300) {
-      const chunks = []; let n = 0;
+      const chunks = []; let n = 0; const t0 = Date.now();
       r.on('data', d => { n += d.length; if (n < 8 * 1024 * 1024) chunks.push(d); });
       r.on('end', () => {
         const text = Buffer.concat(chunks).toString('utf8');
@@ -315,13 +419,14 @@ function onRequest(req, res) {
   const host = req.headers.host, origin = req.headers.origin;
   if (host !== '127.0.0.1:' + PORT && host !== 'localhost:' + PORT) { res.writeHead(403); return res.end('forbidden'); }
   const p = (req.url || '').split('?')[0];
-  const isPx = p === '/__px' || p === '/__ffmpeg' || p === '/__log';
+  const isPx = p === '/__px' || p === '/__ffmpeg' || p === '/__log' || p === '/__dl';
   // Tras una redirección el navegador manda origen "null": solo el proxy local y el conversor lo aceptan.
   if (origin && origin !== ORIGIN && !(isPx && origin === 'null')) { res.writeHead(403); return res.end('forbidden'); }
   if (isPx) { res.setHeader('Access-Control-Allow-Origin', '*'); res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges, Content-Type'); }
   if (p === '/api' || p.startsWith('/api/')) return proxyApi(req, res);
   if (p === '/__ffmpeg' && req.method === 'GET') return serveFfmpeg(req, res);
   if (p === '/__px') return serveProxy(req, res);
+  if (p === '/__dl' && (req.method === 'GET' || req.method === 'HEAD')) { const du = new URL(req.url, ORIGIN).searchParams.get('u') || ''; if (!/^https?:\/\//i.test(du)) { res.writeHead(400); return res.end(); } return serveDl(req, res, du); }
   if (p === '/__log') { const m = new URL(req.url, ORIGIN).searchParams.get('m') || ''; logFf('[reproductor] ' + m.replace(/[\u0000-\u001f]/g, ' ').slice(0, 300)); res.writeHead(204, { 'Access-Control-Allow-Origin': '*' }); return res.end(); }
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
   serveStatic(req, res);
