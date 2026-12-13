@@ -91,7 +91,8 @@ function probe(bin, url) {
       const fmt = /Input #0, ([^,]+(?:,[^,]+)*), from/.exec(err);
       const v = /Stream #0:\d+[^\n]*Video: (\w+)([^\n]*)/.exec(err), a = /Stream #0:\d+[^\n]*Audio: (\w+)/.exec(err);
       const size = v && /, (\d{2,5})x(\d{2,5})/.exec(v[2]);
-      res({ fmt: fmt ? fmt[1] : '', v: v && v[1], vInfo: v ? v[2] : '', a: a && a[1], h: size ? +size[2] : 0 });
+      const du = /Duration: (\d+):(\d+):(\d+(?:\.\d+)?)/.exec(err);
+      res({ fmt: fmt ? fmt[1] : '', v: v && v[1], vInfo: v ? v[2] : '', a: a && a[1], h: size ? +size[2] : 0, dur: du ? (+du[1]) * 3600 + (+du[2]) * 60 + parseFloat(du[3]) : 0 });
     };
     const t = setTimeout(done, 20000);
     ff.stderr.on('data', d => { err += d; if (err.length > 65536) done(); });
@@ -133,22 +134,46 @@ function passthrough(req, res, url, hops = 0) {
   res.on('close', () => up.destroy());
   up.end();
 }
+const probeCache = new Map();
+async function probeCached(bin, u) {
+  const c = probeCache.get(u);
+  if (c && Date.now() - c.t < 600000) return c.p;
+  const p = await probe(bin, u);
+  if (p && (p.v || p.a)) { probeCache.set(u, { t: Date.now(), p }); if (probeCache.size > 200) probeCache.delete(probeCache.keys().next().value); }
+  return p;
+}
+// mode: auto (copia lo que se pueda), remux (siempre pasa por ffmpeg), sw (recodifica video y audio: máxima compatibilidad)
+function decide(info, mode) {
+  const vOk = mode !== 'sw' && info.v === 'h264' && !/High 10|High 4:2:2|High 4:4:4|10 ?bit|yuv4(22|44)|p10|p12/i.test(info.vInfo);
+  const aOk = mode !== 'sw' && (!info.a || info.a === 'aac' || info.a === 'mp3');
+  const pass = mode === 'auto' && MP4_FMT.test(info.fmt) && vOk && aOk && !!info.fmt;
+  return { vOk, aOk, pass };
+}
 async function serveFfmpeg(req, res) {
-  const u = new URL(req.url, ORIGIN).searchParams.get('u') || '';
+  const q = new URL(req.url, ORIGIN).searchParams;
+  const u = q.get('u') || '';
   if (!/^https?:\/\//i.test(u)) { res.writeHead(400); return res.end(); }
+  const mode = ['auto', 'remux', 'sw'].includes(q.get('mode')) ? q.get('mode') : 'auto';
+  const ss = Math.max(0, parseFloat(q.get('ss')) || 0);
   const bin = ffmpegPath();
+  if (q.get('info') === '1') {
+    // El reproductor pregunta si este video sale por ffmpeg (sin duración propia ni saltos) y cuánto dura de verdad.
+    const info = bin ? await probeCached(bin, u) : null;
+    const pass = !info || decide(info, mode).pass;
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
+    return res.end(JSON.stringify({ pipe: !pass && !!bin, dur: info ? info.dur : 0 }));
+  }
   if (!bin) return passthrough(req, res, u);          // sin ffmpeg: se comporta como antes
-  const info = await probe(bin, u);
+  const info = await probeCached(bin, u);
   if (res.destroyed) return;
-  const vOk = info.v === 'h264' && !/High 10|High 4:2:2|High 4:4:4|10 ?bit|yuv4(22|44)|p10|p12/i.test(info.vInfo);
-  const aOk = !info.a || info.a === 'aac' || info.a === 'mp3';
-  logFf(`${u.replace(/[?#].*/, '').slice(-60)} fmt=${info.fmt} v=${info.v}${vOk ? '' : '*'} a=${info.a}${aOk ? '' : '*'} h=${info.h}`);
-  if (MP4_FMT.test(info.fmt) && vOk && aOk && info.fmt) return passthrough(req, res, u);
+  const { vOk, aOk, pass } = decide(info, mode);
+  if (!ss) logFf(`${u.replace(/[?#].*/, '').slice(-60)} fmt=${info.fmt} v=${info.v}${vOk ? '' : '*'} a=${info.a}${aOk ? '' : '*'} h=${info.h} modo=${mode} dur=${Math.round(info.dur)}`);
+  if (pass) return passthrough(req, res, u);
   const hwdec = [];
   const args = ['-hide_banner', '-loglevel', 'warning', '-nostdin', '-user_agent', VLC_UA,
     '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5',
     '-fflags', '+genpts+discardcorrupt+nobuffer', '-analyzeduration', '2000000', '-probesize', '3000000'].concat(hwdec)
-    .concat(['-i', u, '-map', '0:v:0?', '-map', '0:a:0?', '-sn', '-dn']);
+    .concat((ss ? ['-ss', String(ss)] : []).concat(['-i', u]), ['-map', '0:v:0?', '-map', '0:a:0?', '-sn', '-dn']);
   if (vOk) args.push('-c:v', 'copy');
   else {
     const enc = await pickEncoder(bin);
