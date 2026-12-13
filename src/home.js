@@ -19,8 +19,10 @@ try { S = JSON.parse(localStorage.getItem('ps') || '{}'); } catch {}
 const num = (k, d) => typeof S[k] === 'number' ? S[k] : d;
 const flag = (k, d) => typeof S[k] === 'boolean' ? S[k] : d;
 const put = (k, v) => { S[k] = v; try { localStorage.setItem('ps', JSON.stringify(S)); } catch {} };
-let sites = [], owner = '', last = null;
-try { sites = JSON.parse(localStorage.getItem('sites') || '[]'); owner = localStorage.getItem('owner') || ''; last = JSON.parse(localStorage.getItem('last') || 'null'); } catch {}
+let sites = [], owner = '', last = null, favs = [];
+try { sites = JSON.parse(localStorage.getItem('sites') || '[]'); owner = localStorage.getItem('owner') || ''; last = JSON.parse(localStorage.getItem('last') || 'null'); favs = JSON.parse(localStorage.getItem('favs') || '[]'); } catch {}
+const isFav = u => favs.includes(u);
+function toggleFav(u) { favs = isFav(u) ? favs.filter(x => x !== u) : favs.concat(u); try { localStorage.setItem('favs', JSON.stringify(favs)); } catch {} refresh(); }
 
 // ---------- color ----------
 const hex = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
@@ -164,7 +166,10 @@ let items = [], cur = 0, U = 1, narrow = false;
 function buildItems() {
   items = [];
   if (last) items.push({ name: 'Continuar', sub: last.name + ' · ' + hostOf(last.url), glyph: '↻', color: COLORS[7], act: () => openSite(last.url, last.name, last.color), resume: true, big: last.name });
-  sites.forEach((s, i) => items.push({ name: s.name || nameOf(s.url), sub: hostOf(s.url), glyph: (s.name || nameOf(s.url)).charAt(0).toUpperCase(), color: COLORS[((s.color % 8) + 8) % 8], act: () => openSite(s.url, s.name || nameOf(s.url), s.color), remove: () => removeSite(i) }));
+  // Los favoritos van siempre primero (en el orden en que se marcaron); después el resto, en el orden de la lista.
+  const ord = sites.map((s, i) => ({ s, i })).filter(x => isFav(x.s.url)).sort((a, b) => favs.indexOf(a.s.url) - favs.indexOf(b.s.url))
+    .concat(sites.map((s, i) => ({ s, i })).filter(x => !isFav(x.s.url)));
+  ord.forEach(({ s, i }) => items.push({ name: s.name || nameOf(s.url), sub: hostOf(s.url), glyph: (s.name || nameOf(s.url)).charAt(0).toUpperCase(), color: COLORS[((s.color % 8) + 8) % 8], act: () => openSite(s.url, s.name || nameOf(s.url), s.color), remove: () => removeSite(i), url: s.url, fav: isFav(s.url) }));
   items.push({ name: 'IPTV', sub: 'Listas M3U, Xtream y Stalker', glyph: '▶', color: COLORS[3], act: () => window.portal.openIptv() });
   if (owner) items.push({ name: 'Agregar sitio', sub: 'Con un link', glyph: '+', color: COLORS[7], act: addSite, plus: true });
 }
@@ -198,6 +203,11 @@ function renderHome() {
     b.innerHTML = faceHTML(it, l, listMode);
     b.addEventListener('mouseenter', () => focusTile(i, false)); b.addEventListener('focus', () => focusTile(i, false));
     b.addEventListener('click', it.act);
+    if (it.url) {
+      const st = document.createElement('span'); st.className = 'star' + (it.fav ? ' on' : ''); st.textContent = it.fav ? '★' : '☆'; st.title = it.fav ? 'Quitar de favoritos' : 'Agregar a favoritos';
+      st.addEventListener('click', e => { e.stopPropagation(); e.preventDefault(); toggleFav(it.url); });
+      b.appendChild(st);
+    }
     if (it.remove && owner) b.addEventListener('contextmenu', e => { e.preventDefault(); it.remove(); });
     return b;
   };
@@ -240,7 +250,7 @@ function renderHome() {
     home.appendChild(wrap); requestAnimationFrame(upd); setTimeout(upd, 400);
   }
   // foco inicial: el último sitio usado, o el primero
-  let t = last ? items.findIndex((x, i) => !x.resume && !x.plus && sites[i - (items[0].resume ? 1 : 0)] && sites[i - (items[0].resume ? 1 : 0)].url === last.url) : -1;
+  let t = last ? items.findIndex(x => x.url && x.url === last.url) : -1;
   if (t < 0) t = items[0].resume && items.length > 1 ? 1 : 0;
   cur = t; paintFocus(false);
 }
@@ -285,6 +295,7 @@ addEventListener('keydown', e => {
   if (e.target.matches && e.target.matches('input')) return;
   if (!$('#modal').hidden || panelOpen && e.key.startsWith('Arrow')) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l' || e.key === '/') { e.preventDefault(); $('#q').focus(); return; }
+  if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && items[cur] && items[cur].url) { e.preventDefault(); toggleFav(items[cur].url); return; }
   const g = document.querySelector('.grid'), cols = g ? +g.dataset.cols : 1, list = !!document.querySelector('.list');
   let n = cur;
   if (e.key === 'ArrowRight') n = list ? cur : cur + 1; else if (e.key === 'ArrowLeft') n = list ? cur : cur - 1;

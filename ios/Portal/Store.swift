@@ -9,6 +9,16 @@ struct Site: Codable, Identifiable, Equatable {
 /// Lista de páginas del usuario; también se trae la lista compartida con la tele y el celular.
 final class SiteStore: ObservableObject {
     @Published var sites: [Site] = [] { didSet { save() } }
+    /// Favoritos de este iPhone (direcciones, en el orden en que se marcaron).
+    @Published var favs: [String] = UserDefaults.standard.stringArray(forKey: "favs") ?? [] { didSet { UserDefaults.standard.set(favs, forKey: "favs") } }
+
+    /// Los favoritos primero y después el resto, en el orden de la lista.
+    var ordered: [Site] {
+        let f = favs.compactMap { u in sites.first { $0.url == u } }
+        return f + sites.filter { !favs.contains($0.url) }
+    }
+    func isFav(_ s: Site) -> Bool { favs.contains(s.url) }
+    func toggleFav(_ s: Site) { if let i = favs.firstIndex(of: s.url) { favs.remove(at: i) } else { favs.append(s.url) } }
 
     init() {
         if let d = UserDefaults.standard.data(forKey: "sites"), let s = try? JSONDecoder().decode([Site].self, from: d) { sites = s }

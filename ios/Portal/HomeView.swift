@@ -26,17 +26,18 @@ struct HomeView: View {
                         .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
                     }
                     .buttonStyle(.plain)
-                    ForEach(store.sites) { s in
+                    ForEach(store.ordered) { s in
                         Button { open = s } label: {
                             VStack(spacing: 6) {
                                 Text(String(s.name.prefix(1)).uppercased()).font(.system(size: 34, weight: .bold))
-                                Text(s.name).font(.subheadline).lineLimit(1)
+                                Text((store.isFav(s) ? "★ " : "") + s.name).font(.subheadline).lineLimit(1)
                             }
                             .frame(maxWidth: .infinity, minHeight: 100)
                             .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
+                            Button { store.toggleFav(s) } label: { Label(store.isFav(s) ? "Quitar de favoritos" : "Agregar a favoritos", systemImage: store.isFav(s) ? "star.slash" : "star") }
                             Button(role: .destructive) { store.sites.removeAll { $0.id == s.id } } label: { Label("Quitar", systemImage: "trash") }
                         }
                     }
