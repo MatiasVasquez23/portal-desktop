@@ -134,13 +134,41 @@ function passthrough(req, res, url, hops = 0) {
   res.on('close', () => up.destroy());
   up.end();
 }
+// Muchos proveedores IPTV dejan abrir una sola conexión a la vez por cuenta: si se abren varias seguidas (sonda, video, lecturas previas),
+// las rechazan (403 / conexión cortada). Aquí solo hay un video por proveedor a la vez, y se espera un poco a que el proveedor suelte la anterior.
+const gate = new Map();
+const sleepMs = ms => new Promise(r => setTimeout(r, ms));
+async function gateEnter(url, close) {
+  let h; try { h = new URL(url).hostname; } catch { return () => {}; }
+  let g = gate.get(h); if (!g) { g = { act: new Set(), last: 0 }; gate.set(h, g); }
+  let killed = false;
+  for (const c of [...g.act]) { try { c(); } catch {} g.act.delete(c); killed = true; }
+  const wait = 900 - (Date.now() - g.last);
+  if (killed) await sleepMs(900); else if (wait > 0) await sleepMs(wait);
+  if (close) g.act.add(close);
+  return () => { if (close) g.act.delete(close); g.last = Date.now(); };
+}
 const probeCache = new Map();
 async function probeCached(bin, u) {
   const c = probeCache.get(u);
   if (c && Date.now() - c.t < 600000) return c.p;
-  const p = await probe(bin, u);
-  if (p && (p.v || p.a)) { probeCache.set(u, { t: Date.now(), p }); if (probeCache.size > 200) probeCache.delete(probeCache.keys().next().value); }
-  return p;
+  const p = (async () => {
+    let r = null;
+    for (let i = 0; i < 2; i++) {
+      const leave = await gateEnter(u, null);
+      r = await probe(bin, u);
+      leave();
+      if (r && (r.v || r.a)) break;
+      logFf('sonda sin datos, se reintenta (' + (i + 1) + ')');
+      await sleepMs(1500);
+    }
+    return r;
+  })();
+  probeCache.set(u, { t: Date.now(), p });
+  if (probeCache.size > 200) probeCache.delete(probeCache.keys().next().value);
+  const r = await p;
+  if (!(r && (r.v || r.a))) probeCache.delete(u);
+  return r;
 }
 // mode: auto (copia lo que se pueda), remux (siempre pasa por ffmpeg), sw (recodifica video y audio: máxima compatibilidad)
 function decide(info, mode) {
@@ -186,21 +214,31 @@ async function serveFfmpeg(req, res) {
   if (aOk) { args.push('-c:a', 'copy'); if (info.a === 'aac') args.push('-bsf:a', 'aac_adtstoasc'); } else args.push('-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-af', 'aresample=async=1:first_pts=0');
   args.push('-avoid_negative_ts', 'make_zero', '-max_muxing_queue_size', '4096');
   args.push('-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-frag_duration', '1000000', 'pipe:1');
-  const ff = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-  let errTxt = ''; ff.stderr.on('data', d => { if (errTxt.length < 4000) errTxt += d; });
-  let sent = false; const t0 = Date.now();
-  ff.stdout.on('data', d => {
-    if (res.destroyed) return;
-    if (!sent) { sent = true; logFf(`ffmpeg primer dato en ${Date.now() - t0} ms (modo=${mode}${ss ? ' ss=' + Math.floor(ss) : ''})`); res.writeHead(200, { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store' }); }
-    if (res.write(d) === false) { ff.stdout.pause(); res.once('drain', () => ff.stdout.resume()); }
-  });
-  ff.on('error', e => { logFf('ffmpeg error ' + e.message); if (!sent && !res.destroyed) { sent = true; passthrough(req, res, u); } });
-  ff.on('close', code => {
-    if (errTxt || (code && code !== 255)) logFf('ffmpeg terminó código=' + code + (errTxt ? ': ' + errTxt.trim().split('\n').slice(-4).join(' | ').slice(0, 400) : ''));
-    if (!sent && !res.destroyed) { sent = true; logFf('sin datos de ffmpeg: se usa reproducción directa'); return passthrough(req, res, u); }
-    if (!res.destroyed) res.end();
-  });
-  res.on('close', () => { try { ff.kill('SIGKILL'); } catch {} });
+  let sent = false, ff = null, leave = () => {}, attempt = 0;
+  const kill = () => { try { ff && ff.kill('SIGKILL'); } catch {} };
+  res.on('close', () => { kill(); leave(); });
+  const BAD = /HTTP error (403|429|5\d\d)|Connection reset|Server returned (403|429|5\d\d)|Input\/output error|Connection refused|timed out/i;
+  const run = async () => {
+    leave(); leave = await gateEnter(u, kill);
+    if (res.destroyed) { leave(); return; }
+    ff = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    let errTxt = ''; ff.stderr.on('data', d => { if (errTxt.length < 4000) errTxt += d; });
+    const t0 = Date.now();
+    ff.stdout.on('data', d => {
+      if (res.destroyed) return;
+      if (!sent) { sent = true; logFf(`ffmpeg primer dato en ${Date.now() - t0} ms (modo=${mode}${ss ? ' ss=' + Math.floor(ss) : ''}${attempt ? ' intento=' + (attempt + 1) : ''})`); res.writeHead(200, { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store' }); }
+      if (res.write(d) === false) { ff.stdout.pause(); res.once('drain', () => ff.stdout.resume()); }
+    });
+    ff.on('error', e => { logFf('ffmpeg error ' + e.message); if (!sent && !res.destroyed) { sent = true; leave(); passthrough(req, res, u); } });
+    ff.on('close', code => {
+      if (errTxt || (code && code !== 255)) logFf('ffmpeg terminó código=' + code + (errTxt ? ': ' + errTxt.trim().split('\n').slice(-4).join(' | ').slice(0, 400) : ''));
+      if (!sent && !res.destroyed && BAD.test(errTxt) && attempt < 3) { attempt++; logFf('el proveedor rechazó la conexión, se reintenta (' + attempt + ')'); leave(); setTimeout(run, 1500); return; }
+      if (!sent && !res.destroyed) { sent = true; leave(); logFf('sin datos de ffmpeg: se usa reproducción directa'); return passthrough(req, res, u); }
+      if (!res.destroyed) res.end();
+      leave();
+    });
+  };
+  run();
 }
 
 
