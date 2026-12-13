@@ -1,0 +1,1 @@
+function n(t,e){return{id:`${e}|${t.start}`,epg_id:``,title:t.title??``,lang:``,start:t.start,end:t.stop,stop:t.stop,description:t.desc??``,channel_id:e,start_timestamp:i(t.startTimestamp,t.start),stop_timestamp:i(t.stopTimestamp,t.stop)}}function i(t,e){let s=t?t*1e3:Date.parse(e);return Number.isFinite(s)?String(Math.floor(s/1e3)):`0`}export{n as mapEpgProgramToEpgItem};

@@ -4,6 +4,7 @@ struct HomeView: View {
     @StateObject private var store = SiteStore()
     @State private var open: Site?
     @State private var adding = false
+    @State private var iptv = false
     @State private var name = ""
     @State private var url = ""
     @State private var share = Blocker.shared.sharing
@@ -15,6 +16,16 @@ struct HomeView: View {
         NavigationView {
             ScrollView {
                 LazyVGrid(columns: cols, spacing: 14) {
+                    Button { iptv = true } label: {
+                        VStack(spacing: 6) {
+                            Image(systemName: "play.tv.fill").font(.system(size: 32, weight: .bold))
+                            Text("IPTV").font(.subheadline)
+                            Text("Listas M3U, Xtream y Stalker").font(.caption2).foregroundColor(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 100)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+                    }
+                    .buttonStyle(.plain)
                     ForEach(store.sites) { s in
                         Button { open = s } label: {
                             VStack(spacing: 6) {
@@ -44,6 +55,7 @@ struct HomeView: View {
             .navigationTitle("Portal")
             .toolbar { Button { adding = true } label: { Image(systemName: "plus") } }
             .onAppear { learned = Blocker.shared.learnedCount }
+            .fullScreenCover(isPresented: $iptv) { IptvScreen() }
         }
         .navigationViewStyle(.stack)
         .fullScreenCover(item: $open, onDismiss: { learned = Blocker.shared.learnedCount }) { WebScreen(site: $0) }

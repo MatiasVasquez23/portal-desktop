@@ -1,0 +1,2 @@
+IPTV en Portal usa IPTVnator (https://github.com/4gray/iptvnator), licencia MIT (ver LICENSE-IPTVnator-MIT.txt),
+y iptv-playlist-parser (MIT, ver m3u.LICENSE.txt). Portal no es afiliado a IPTVnator.

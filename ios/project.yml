@@ -9,6 +9,8 @@ targets:
     platform: iOS
     sources:
       - path: Portal
+      - path: IptvBundle
+        type: folder
     info:
       path: Portal/Info.plist
       properties:
@@ -16,6 +18,7 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
           NSAllowsArbitraryLoadsInWebContent: true
     settings:
       base:

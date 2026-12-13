@@ -1,0 +1,1 @@
+import{i as U}from"./chunk-BK0hKlsu.js";function i(r,t,a){return new U(r).restore(t,a)}export{i as restorePwaXtreamUserData};

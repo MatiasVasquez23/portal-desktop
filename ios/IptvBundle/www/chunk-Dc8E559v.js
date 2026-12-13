@@ -1,0 +1,1 @@
+import"./chunk-CKK1Z1Zr.js";import{t as i}from"./chunk-pXjlMsZK.js";var a=Promise.all([i(),import(`./chunk-FciUFeLH.js`)]);export{a as ready};
