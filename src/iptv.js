@@ -172,7 +172,7 @@ async function serveFfmpeg(req, res) {
   const hwdec = [];
   const args = ['-hide_banner', '-loglevel', 'warning', '-nostdin', '-user_agent', VLC_UA,
     '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5',
-    '-fflags', '+genpts+discardcorrupt+nobuffer', '-analyzeduration', '2000000', '-probesize', '3000000'].concat(hwdec)
+    '-fflags', '+genpts+discardcorrupt', '-analyzeduration', '2000000', '-probesize', '3000000'].concat(hwdec)
     .concat((ss ? ['-ss', String(ss)] : []).concat(['-i', u]), ['-map', '0:v:0?', '-map', '0:a:0?', '-sn', '-dn']);
   if (vOk) args.push('-c:v', 'copy');
   else {
@@ -184,18 +184,19 @@ async function serveFfmpeg(req, res) {
     args.push('-g', '50');
   }
   if (aOk) { args.push('-c:a', 'copy'); if (info.a === 'aac') args.push('-bsf:a', 'aac_adtstoasc'); } else args.push('-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-af', 'aresample=async=1:first_pts=0');
+  args.push('-avoid_negative_ts', 'make_zero', '-max_muxing_queue_size', '4096');
   args.push('-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-frag_duration', '1000000', 'pipe:1');
   const ff = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let errTxt = ''; ff.stderr.on('data', d => { if (errTxt.length < 4000) errTxt += d; });
-  let sent = false;
+  let sent = false; const t0 = Date.now();
   ff.stdout.on('data', d => {
     if (res.destroyed) return;
-    if (!sent) { sent = true; res.writeHead(200, { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store' }); }
+    if (!sent) { sent = true; logFf(`ffmpeg primer dato en ${Date.now() - t0} ms (modo=${mode}${ss ? ' ss=' + Math.floor(ss) : ''})`); res.writeHead(200, { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store' }); }
     if (res.write(d) === false) { ff.stdout.pause(); res.once('drain', () => ff.stdout.resume()); }
   });
   ff.on('error', e => { logFf('ffmpeg error ' + e.message); if (!sent && !res.destroyed) { sent = true; passthrough(req, res, u); } });
   ff.on('close', code => {
-    if (code && errTxt) logFf('ffmpeg salió ' + code + ': ' + errTxt.trim().split('\n').slice(-4).join(' | '));
+    if (errTxt || (code && code !== 255)) logFf('ffmpeg terminó código=' + code + (errTxt ? ': ' + errTxt.trim().split('\n').slice(-4).join(' | ').slice(0, 400) : ''));
     if (!sent && !res.destroyed) { sent = true; logFf('sin datos de ffmpeg: se usa reproducción directa'); return passthrough(req, res, u); }
     if (!res.destroyed) res.end();
   });
@@ -264,13 +265,14 @@ function onRequest(req, res) {
   const host = req.headers.host, origin = req.headers.origin;
   if (host !== '127.0.0.1:' + PORT && host !== 'localhost:' + PORT) { res.writeHead(403); return res.end('forbidden'); }
   const p = (req.url || '').split('?')[0];
-  const isPx = p === '/__px' || p === '/__ffmpeg';
+  const isPx = p === '/__px' || p === '/__ffmpeg' || p === '/__log';
   // Tras una redirección el navegador manda origen "null": solo el proxy local y el conversor lo aceptan.
   if (origin && origin !== ORIGIN && !(isPx && origin === 'null')) { res.writeHead(403); return res.end('forbidden'); }
   if (isPx) { res.setHeader('Access-Control-Allow-Origin', '*'); res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges, Content-Type'); }
   if (p === '/api' || p.startsWith('/api/')) return proxyApi(req, res);
   if (p === '/__ffmpeg' && req.method === 'GET') return serveFfmpeg(req, res);
   if (p === '/__px') return serveProxy(req, res);
+  if (p === '/__log') { const m = new URL(req.url, ORIGIN).searchParams.get('m') || ''; logFf('[reproductor] ' + m.replace(/[\u0000-\u001f]/g, ' ').slice(0, 300)); res.writeHead(204, { 'Access-Control-Allow-Origin': '*' }); return res.end(); }
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
   serveStatic(req, res);
 }

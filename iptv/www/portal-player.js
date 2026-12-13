@@ -10,6 +10,8 @@
   var tProto = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
   var sProto = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'seekable').get;
 
+  function log(m) { try { new Image().src = O + '/__log?m=' + encodeURIComponent(m) + '&_=' + Date.now(); } catch (e) {} }
+  function diag(v, st) { var e = v.error; return 'modo=' + MODES[st.lvl] + ' t=' + tProto.get.call(v).toFixed(1) + ' off=' + Math.round(st.off) + ' rs=' + v.readyState + ' ns=' + v.networkState + ' err=' + (e ? e.code + ':' + (e.message || '') : '-') + ' a=' + v.webkitAudioDecodedByteCount + ' v=' + v.webkitVideoDecodedByteCount + ' paused=' + v.paused; }
   function toast(t) {
     try {
       if (!toastEl) { toastEl = document.createElement('div'); toastEl.style.cssText = 'position:fixed;left:50%;bottom:72px;transform:translateX(-50%);z-index:2147483647;background:#111d;color:#fff;font:14px system-ui,sans-serif;padding:10px 16px;border-radius:10px;max-width:90vw;text-align:center;pointer-events:none'; document.documentElement.appendChild(toastEl); }
@@ -64,13 +66,16 @@
     seekTo(v, st, pos > 2 ? pos : 0);
   }
   function escalate(v, st, why) {
-    if (st.busy) return; 
+    if (st.busy || Date.now() - (st.lastSwitch || 0) < 10000) return;
+    log('cambio de modo (' + why + ') ' + diag(v, st));
+    st.lastSwitch = Date.now();
     if (st.lvl < 2) { st.busy = true; setMode(v, st, st.lvl + 1, why).then(function () { st.busy = false; }); }
     else if (!st.gaveUp) { st.gaveUp = true; toast('No se pudo reproducir este título con ningún modo. Prueba otro.'); }
   }
   async function watch(v, st, o) {
     st.orig = o; st.lvl = 0; st.off = 0; st.dur = 0; st.pipe = false; st.stall = 0; st.noAud = 0; st.gaveUp = false; st.lastT = -1;
     var i = await info(st);
+    log('video nuevo: ' + (i ? 'pipe=' + i.pipe + ' dur=' + Math.round(i.dur) : 'sin info'));
     if (st.orig === o && i && i.pipe && i.dur > 0) install(v, st, i.dur);
   }
   function tick() {
@@ -82,11 +87,11 @@
       if (!o) { if (st.orig && !(v.currentSrc || v.src)) { st.orig = ''; st.pipe = false; } continue; }
       any = true;
       var nt = tProto.get.call(v);
-      if (v.error) { escalate(v, st, 'Falló.'); continue; }
+      if (v.error && v.error.code !== 1) { escalate(v, st, 'Falló.'); continue; }
       if (v.readyState < 3 && !v.ended) { st.stall = (nt === st.lastT) ? st.stall + 1 : 0; if (st.stall >= 25) { st.stall = 0; escalate(v, st, 'Se quedó cargando.'); } } else st.stall = 0;
       st.lastT = nt;
       var ad = v.webkitAudioDecodedByteCount, vd = v.webkitVideoDecodedByteCount;
-      if (typeof ad === 'number' && ad === 0 && vd > 50000 && nt > 4 && !v.muted && v.volume > 0 && !v.paused) { st.noAud++; if (st.noAud >= 3) { st.noAud = 0; escalate(v, st, 'Sin audio.'); } } else st.noAud = 0;
+      if (typeof ad === 'number' && ad === 0 && vd > 50000 && nt > 8 && !v.muted && v.volume > 0 && !v.paused) { st.noAud++; if (st.noAud >= 5) { st.noAud = 0; escalate(v, st, 'Sin audio.'); } } else st.noAud = 0;
     }
     showBtn(any);
   }
