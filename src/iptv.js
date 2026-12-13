@@ -64,45 +64,116 @@ function proxyApi(req, res) {
   req.pipe(up);
 }
 
-// ---- Contenedores que Chromium no reproduce (MKV, AVI, WMV…): se reempaquetan al vuelo con ffmpeg (incluido en la app) ----
-const NEEDS_FFMPEG = /\.(mkv|avi|wmv|flv|mpg|mpeg|divx|m2ts|vob|asf)(\?|#|$)/i;
+// ---- Todo video directo pasa por ffmpeg (incluido en la app): copia lo que el navegador ya entiende y convierte solo lo que no
+// (audio Dolby/DTS/MP2, HEVC, 10 bits, MKV/AVI/TS…). Así el audio y el video suenan y se ven igual que en un reproductor nativo. ----
 const VLC_UA = 'VLC/3.0.18 LibVLC/3.0.18';
+const dirName = () => `${process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : 'linux'}-${process.arch}`;
 function ffmpegPath() {
   if (process.env.PORTAL_FFMPEG) return process.env.PORTAL_FFMPEG;
   const exe = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
-  const cands = app.isPackaged ? [path.join(process.resourcesPath, 'ffmpeg', exe)]
-    : [path.join(__dirname, '..', 'ffmpeg', `${process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : 'linux'}-${process.arch}`, exe)];
-  return cands.find(f => fs.existsSync(f)) || null;
+  const f = app.isPackaged ? path.join(process.resourcesPath, 'ffmpeg', exe) : path.join(__dirname, '..', 'ffmpeg', dirName(), exe);
+  return fs.existsSync(f) ? f : null;
 }
-// Mira qué trae el archivo para copiar lo que Chromium ya entiende (H.264, AAC, MP3) y convertir solo lo demás.
+function logFf(msg) {
+  try {
+    const f = path.join(app.getPath('userData'), 'ffmpeg.log');
+    try { if (fs.statSync(f).size > 400000) fs.writeFileSync(f, ''); } catch {}
+    fs.appendFileSync(f, `[${new Date().toISOString()}] ${msg}\n`);
+  } catch {}
+}
+// Mira qué trae el video (contenedor y códecs) con una lectura corta.
 function probe(bin, url) {
   return new Promise(res => {
-    const ff = spawn(bin, ['-hide_banner', '-user_agent', VLC_UA, '-i', url], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
-    let err = '';
-    const done = () => { clearTimeout(t); try { ff.kill('SIGKILL'); } catch {} const v = /Video: (\w+)([^\n]*)/.exec(err), a = /Audio: (\w+)/.exec(err); res({ v: v && v[1], vInfo: v ? v[2] : '', a: a && a[1] }); };
-    const t = setTimeout(done, 15000);
+    const ff = spawn(bin, ['-hide_banner', '-user_agent', VLC_UA, '-analyzeduration', '2000000', '-probesize', '3000000', '-i', url], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+    let err = '', end = false;
+    const done = () => {
+      if (end) return; end = true; clearTimeout(t); try { ff.kill('SIGKILL'); } catch {}
+      const fmt = /Input #0, ([^,]+(?:,[^,]+)*), from/.exec(err);
+      const v = /Stream #0:\d+[^\n]*Video: (\w+)([^\n]*)/.exec(err), a = /Stream #0:\d+[^\n]*Audio: (\w+)/.exec(err);
+      const size = v && /, (\d{2,5})x(\d{2,5})/.exec(v[2]);
+      res({ fmt: fmt ? fmt[1] : '', v: v && v[1], vInfo: v ? v[2] : '', a: a && a[1], h: size ? +size[2] : 0 });
+    };
+    const t = setTimeout(done, 20000);
     ff.stderr.on('data', d => { err += d; if (err.length > 65536) done(); });
     ff.on('close', done); ff.on('error', done);
   });
+}
+// Codificador de video: el de la tarjeta gráfica si existe (así no se traba); si no, x264 rápido.
+let encPromise = null;
+function pickEncoder(bin) {
+  if (encPromise) return encPromise;
+  const cands = process.platform === 'darwin' ? ['h264_videotoolbox'] : process.platform === 'win32' ? ['h264_nvenc', 'h264_qsv', 'h264_amf'] : [];
+  encPromise = (async () => {
+    for (const c of cands) {
+      const ok = await new Promise(r => {
+        const p = spawn(bin, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=25', '-frames:v', '5', '-c:v', c, '-pix_fmt', 'yuv420p', '-f', 'null', '-'], { stdio: 'ignore', windowsHide: true });
+        const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch {} r(false); }, 8000);
+        p.on('close', code => { clearTimeout(t); r(code === 0); }); p.on('error', () => { clearTimeout(t); r(false); });
+      });
+      if (ok) { logFf('codificador de video: ' + c); return c; }
+    }
+    logFf('codificador de video: libx264'); return 'libx264';
+  })();
+  return encPromise;
+}
+const MP4_FMT = /mov,mp4|mp4|m4a|3gp/;
+const ST = { 'Accept-Ranges': 'bytes' };
+// Si ya viene en MP4 con H.264 + AAC/MP3, se entrega tal cual (con búsqueda de tiempo y sin gastar CPU).
+function passthrough(req, res, url, hops = 0) {
+  let u; try { u = new URL(url); } catch { res.writeHead(400); return res.end(); }
+  const h = { 'User-Agent': VLC_UA, Accept: '*/*' };
+  if (req.headers.range) h.Range = req.headers.range;
+  const lib = u.protocol === 'https:' ? require('https') : http;
+  const up = lib.request(u, { method: 'GET', headers: h }, r => {
+    if ([301, 302, 303, 307, 308].includes(r.statusCode) && r.headers.location && hops < 6) { r.resume(); return passthrough(req, res, new URL(r.headers.location, u).href, hops + 1); }
+    const oh = { ...r.headers }; delete oh['set-cookie'];
+    res.writeHead(r.statusCode, oh); r.pipe(res);
+  });
+  up.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+  res.on('close', () => up.destroy());
+  up.end();
 }
 async function serveFfmpeg(req, res) {
   const u = new URL(req.url, ORIGIN).searchParams.get('u') || '';
   if (!/^https?:\/\//i.test(u)) { res.writeHead(400); return res.end(); }
   const bin = ffmpegPath();
-  if (!bin) { res.writeHead(501, { 'Content-Type': 'text/plain' }); return res.end('ffmpeg no está disponible'); }
+  if (!bin) return passthrough(req, res, u);          // sin ffmpeg: se comporta como antes
   const info = await probe(bin, u);
   if (res.destroyed) return;
-  const vCopy = info.v === 'h264' && !/High 10|4:2:2|4:4:4|10 ?bit/i.test(info.vInfo);
-  const aCopy = info.a === 'aac' || info.a === 'mp3';
-  const args = ['-hide_banner', '-loglevel', 'error', '-user_agent', VLC_UA, '-i', u, '-map', '0:v:0?', '-map', '0:a:0?', '-sn', '-dn']
-    .concat(vCopy ? ['-c:v', 'copy'] : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p'])
-    .concat(aCopy ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k', '-ac', '2'])
-    .concat(['-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', 'pipe:1']);
-  const ff = spawn(bin, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
-  res.writeHead(200, { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store', 'Accept-Ranges': 'none' });
-  ff.stdout.pipe(res);
-  ff.on('error', () => res.end());
-  ff.on('close', () => res.end());
+  const vOk = info.v === 'h264' && !/High 10|High 4:2:2|High 4:4:4|10 ?bit|yuv4(22|44)|p10|p12/i.test(info.vInfo);
+  const aOk = !info.a || info.a === 'aac' || info.a === 'mp3';
+  logFf(`${u.replace(/[?#].*/, '').slice(-60)} fmt=${info.fmt} v=${info.v}${vOk ? '' : '*'} a=${info.a}${aOk ? '' : '*'} h=${info.h}`);
+  if (MP4_FMT.test(info.fmt) && vOk && aOk && info.fmt) return passthrough(req, res, u);
+  const hwdec = [];
+  const args = ['-hide_banner', '-loglevel', 'warning', '-nostdin', '-user_agent', VLC_UA,
+    '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5',
+    '-fflags', '+genpts+discardcorrupt+nobuffer', '-analyzeduration', '2000000', '-probesize', '3000000'].concat(hwdec)
+    .concat(['-i', u, '-map', '0:v:0?', '-map', '0:a:0?', '-sn', '-dn']);
+  if (vOk) args.push('-c:v', 'copy');
+  else {
+    const enc = await pickEncoder(bin);
+    if (res.destroyed) return;
+    args.push('-vf', "scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2", '-pix_fmt', 'yuv420p');
+    if (enc === 'libx264') args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-crf', '24', '-threads', '0');
+    else args.push('-c:v', enc, '-b:v', '8M');
+    args.push('-g', '50');
+  }
+  if (aOk) { args.push('-c:a', 'copy'); if (info.a === 'aac') args.push('-bsf:a', 'aac_adtstoasc'); } else args.push('-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-af', 'aresample=async=1:first_pts=0');
+  args.push('-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-frag_duration', '1000000', 'pipe:1');
+  const ff = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  let errTxt = ''; ff.stderr.on('data', d => { if (errTxt.length < 4000) errTxt += d; });
+  let sent = false;
+  ff.stdout.on('data', d => {
+    if (res.destroyed) return;
+    if (!sent) { sent = true; res.writeHead(200, { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store' }); }
+    if (res.write(d) === false) { ff.stdout.pause(); res.once('drain', () => ff.stdout.resume()); }
+  });
+  ff.on('error', e => { logFf('ffmpeg error ' + e.message); if (!sent && !res.destroyed) { sent = true; passthrough(req, res, u); } });
+  ff.on('close', code => {
+    if (code && errTxt) logFf('ffmpeg salió ' + code + ': ' + errTxt.trim().split('\n').slice(-4).join(' | '));
+    if (!sent && !res.destroyed) { sent = true; logFf('sin datos de ffmpeg: se usa reproducción directa'); return passthrough(req, res, u); }
+    if (!res.destroyed) res.end();
+  });
   res.on('close', () => { try { ff.kill('SIGKILL'); } catch {} });
 }
 
@@ -125,7 +196,7 @@ function allowStreams() {
   // Los proveedores esperan un reproductor (VLC), no un navegador: se quitan Origin/Referer/Sec-* y se identifica como VLC, igual que hacen las apps de IPTV.
   ses.webRequest.onBeforeRequest((d, cb) => {
     const fromUs = (d.referrer && d.referrer.startsWith(ORIGIN)) || (d.webContents && d.webContents.getURL && d.webContents.getURL().startsWith(ORIGIN));
-    if (fromUs && d.resourceType === 'media' && /^https?:/.test(d.url) && !d.url.startsWith(ORIGIN) && NEEDS_FFMPEG.test(d.url) && ffmpegPath())
+    if (fromUs && d.resourceType === 'media' && /^https?:/.test(d.url) && !d.url.startsWith(ORIGIN) && !/\.(m3u8|mpd)(\?|#|$)/i.test(d.url) && ffmpegPath())
       return cb({ redirectURL: ORIGIN + '/__ffmpeg?u=' + encodeURIComponent(d.url) });
     cb({});
   });
