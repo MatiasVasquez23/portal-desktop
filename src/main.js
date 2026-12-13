@@ -540,9 +540,12 @@ async function checkUpdate(manual) {
 async function macCheck() {
   if (macReady) return 'La actualización ya está lista.';
   if (macBusy) return 'Descargando la actualización…';
-  const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { 'User-Agent': 'Portal' } });
+  // Se leen las últimas publicaciones y se toma la versión más alta con forma vX.Y.Z (así otras publicaciones, como la del iPhone, no estorban).
+  const r = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=15`, { headers: { 'User-Agent': 'Portal' } });
   if (!r.ok) throw new Error('api');
-  const j = await r.json(), v = String(j.tag_name || '').replace(/^v/, '');
+  const list = (await r.json()).filter(x => !x.draft && !x.prerelease && /^v\d+\.\d+\.\d+$/.test(x.tag_name || ''));
+  const j = list.reduce((a, b) => (!a || newer(b.tag_name.slice(1), a.tag_name.slice(1)) ? b : a), null) || {};
+  const v = String(j.tag_name || '').replace(/^v/, '');
   if (!v || !newer(v, app.getVersion())) return 'Ya tienes la última versión.';
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
   const asset = (j.assets || []).find(a => a.name === `Portal-${v}-mac-${arch}.zip`);
