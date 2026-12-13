@@ -84,7 +84,7 @@ function logFf(msg) {
 // Mira qué trae el video (contenedor y códecs) con una lectura corta.
 function probe(bin, url) {
   return new Promise(res => {
-    const ff = spawn(bin, ['-hide_banner', '-user_agent', VLC_UA, '-analyzeduration', '2000000', '-probesize', '3000000', '-i', url], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+    const ff = spawn(bin, ['-hide_banner', '-user_agent', VLC_UA, '-rw_timeout', '10000000', '-analyzeduration', '2000000', '-probesize', '3000000', '-i', url], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
     let err = '', end = false;
     const done = () => {
       if (end) return; end = true; clearTimeout(t); try { ff.kill('SIGKILL'); } catch {}
@@ -120,17 +120,29 @@ function pickEncoder(bin) {
 const MP4_FMT = /mov,mp4|mp4|m4a|3gp/;
 const ST = { 'Accept-Ranges': 'bytes' };
 // Si ya viene en MP4 con H.264 + AAC/MP3, se entrega tal cual (con búsqueda de tiempo y sin gastar CPU).
-function passthrough(req, res, url, hops = 0) {
+const finalHost = new Map();   // dirección original -> dirección final que respondió (así todas las lecturas del mismo video van al mismo servidor)
+function passthrough(req, res, url, hops = 0, attempt = 0, orig = url) {
   let u; try { u = new URL(url); } catch { res.writeHead(400); return res.end(); }
   const h = { 'User-Agent': VLC_UA, Accept: '*/*' };
   if (req.headers.range) h.Range = req.headers.range;
   const lib = u.protocol === 'https:' ? require('https') : http;
+  const retry = why => {
+    if (res.destroyed || res.headersSent || attempt >= 3) return false;
+    logFf(`reproducción directa: ${why}, se reintenta (${attempt + 1}) ${pxSafe(orig)}`);
+    finalHost.delete(orig);
+    setTimeout(() => passthrough(req, res, orig, 0, attempt + 1, orig), 900 + attempt * 600);
+    return true;
+  };
+  if (hops === 0 && attempt === 0) { const f = finalHost.get(orig); if (f && Date.now() - f.t < 120000) { url = f.url; try { u = new URL(url); } catch {} } }
   const up = lib.request(u, { method: 'GET', headers: h }, r => {
-    if ([301, 302, 303, 307, 308].includes(r.statusCode) && r.headers.location && hops < 6) { r.resume(); return passthrough(req, res, new URL(r.headers.location, u).href, hops + 1); }
+    if ([301, 302, 303, 307, 308].includes(r.statusCode) && r.headers.location && hops < 6) { r.resume(); return passthrough(req, res, new URL(r.headers.location, u).href, hops + 1, attempt, orig); }
+    if ((r.statusCode === 403 || r.statusCode === 429 || r.statusCode >= 500) && retry('HTTP ' + r.statusCode + ' ' + u.host)) { r.resume(); return; }
+    if (r.statusCode < 300) finalHost.set(orig, { url: u.href, t: Date.now() });
     const oh = { ...r.headers }; delete oh['set-cookie'];
     res.writeHead(r.statusCode, oh); r.pipe(res);
   });
-  up.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+  up.setTimeout(15000, () => up.destroy(new Error('ETIMEDOUT')));
+  up.on('error', e => { if (retry((e.code || e.message) + ' ' + u.host)) return; if (!res.headersSent) res.writeHead(502); res.end(); });
   res.on('close', () => up.destroy());
   up.end();
 }
@@ -154,7 +166,7 @@ async function probeCached(bin, u) {
   if (c && Date.now() - c.t < 600000) return c.p;
   const p = (async () => {
     let r = null;
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 3; i++) {
       const leave = await gateEnter(u, null);
       r = await probe(bin, u);
       leave();
@@ -199,7 +211,7 @@ async function serveFfmpeg(req, res) {
   if (pass) return passthrough(req, res, u);
   const hwdec = [];
   const args = ['-hide_banner', '-loglevel', 'warning', '-nostdin', '-user_agent', VLC_UA,
-    '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5',
+    '-rw_timeout', '10000000', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5',
     '-fflags', '+genpts+discardcorrupt', '-analyzeduration', '2000000', '-probesize', '3000000'].concat(hwdec)
     .concat((ss ? ['-ss', String(ss)] : []).concat(['-i', u]), ['-map', '0:v:0?', '-map', '0:a:0?', '-sn', '-dn']);
   if (vOk) args.push('-c:v', 'copy');
@@ -217,7 +229,7 @@ async function serveFfmpeg(req, res) {
   let sent = false, ff = null, leave = () => {}, attempt = 0;
   const kill = () => { try { ff && ff.kill('SIGKILL'); } catch {} };
   res.on('close', () => { kill(); leave(); });
-  const BAD = /HTTP error (403|429|5\d\d)|Connection reset|Server returned (403|429|5\d\d)|Input\/output error|Connection refused|timed out/i;
+  const BAD = /HTTP error (403|429|5\d\d)|Connection (reset|refused|to tcp)|Server returned (403|429|5\d\d)|Input\/output error|timed out|Error number -?\d+|Network is unreachable|Operation timed out|End of file|Immediate exit/i;
   const run = async () => {
     leave(); leave = await gateEnter(u, kill);
     if (res.destroyed) { leave(); return; }
@@ -232,7 +244,7 @@ async function serveFfmpeg(req, res) {
     ff.on('error', e => { logFf('ffmpeg error ' + e.message); if (!sent && !res.destroyed) { sent = true; leave(); passthrough(req, res, u); } });
     ff.on('close', code => {
       if (errTxt || (code && code !== 255)) logFf('ffmpeg terminó código=' + code + (errTxt ? ': ' + errTxt.trim().split('\n').slice(-4).join(' | ').slice(0, 400) : ''));
-      if (!sent && !res.destroyed && BAD.test(errTxt) && attempt < 3) { attempt++; logFf('el proveedor rechazó la conexión, se reintenta (' + attempt + ')'); leave(); setTimeout(run, 1500); return; }
+      if (!sent && !res.destroyed && BAD.test(errTxt) && attempt < 4) { attempt++; logFf('el proveedor rechazó la conexión, se reintenta (' + attempt + ')'); leave(); setTimeout(run, 1500); return; }
       if (!sent && !res.destroyed) { sent = true; leave(); logFf('sin datos de ffmpeg: se usa reproducción directa'); return passthrough(req, res, u); }
       if (!res.destroyed) res.end();
       leave();
