@@ -166,7 +166,15 @@ body.cine.lite .cn .card.on{box-shadow:0 0 0 3px var(--fr,#0E1424),0 18px 36px -
 .cn .srw .pk2{width:auto;padding:0 10px;gap:6px;display:flex;align-items:center;font-size:13px;white-space:nowrap;background:var(--s3);color:var(--tx)}
 .dlg.pkd{width:min(520px,94vw);display:flex;flex-direction:column;max-height:88vh}
 .dlg.pkd .pkl{overflow:auto;flex:1;min-height:80px;max-height:52vh;margin:0 -6px 14px;padding:2px 6px}
-.dlg.pkd .pkr{display:flex;align-items:center;gap:12px;padding:8px 8px;border-radius:12px;cursor:pointer}
+.dlg.pkd .pkr{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:12px}
+.dlg.pkd .pkr>label{display:flex;align-items:center;gap:12px;flex:1;min-width:0;cursor:pointer}
+.dlg.pkd .pkr.in{cursor:grab}.dlg.pkd .pkr.dragging{opacity:.4}.dlg.pkd .pkr.drop{box-shadow:inset 0 2px 0 var(--acc)}
+.dlg.pkd .pkr .hd{display:grid;place-items:center;width:18px;color:var(--muted);flex:none;cursor:grab}.dlg.pkd .pkr .hd svg.i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2}
+.dlg.pkd .pkr .n{width:18px;text-align:right;font-size:12.5px;color:var(--muted);font-weight:600;flex:none}
+.dlg.pkd .pkr .mv{width:30px;height:30px;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--text);display:grid;place-items:center;flex:none;cursor:pointer;padding:0}
+.dlg.pkd .pkr .mv[disabled]{opacity:.3;cursor:default}.dlg.pkd .pkr .mv:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.dlg.pkd .pkr .mv svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.dlg.pkd .pkh{font-size:12px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:12px 8px 6px;display:flex;gap:8px}.dlg.pkd .pkh span{color:var(--acc)}
 .dlg.pkd .pkr:hover,.dlg.pkd .pkr:focus-within{background:var(--soft)}
 .dlg.pkd .pkr input{width:20px;height:20px;margin:0;accent-color:var(--acc);flex:none}
 .dlg.pkd .pkr input:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
@@ -174,9 +182,36 @@ body.cine.lite .cn .card.on{box-shadow:0 0 0 3px var(--fr,#0E1424),0 18px 36px -
 .dlg.pkd .pkr span{display:flex;flex-direction:column;min-width:0;flex:1}
 .dlg.pkd .pkr b{font-weight:580;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dlg.pkd .pkr small{color:var(--muted);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dlg.pkd .pkr em{font-style:normal;font-size:12.5px;color:var(--muted);background:var(--soft);border-radius:8px;padding:3px 8px;white-space:nowrap}
+.dlg.pkd .pkr em{font-style:normal;font-size:12px;color:var(--muted);background:var(--soft);border-radius:8px;padding:3px 8px;white-space:nowrap;max-width:150px;overflow:hidden;text-overflow:ellipsis;flex:none}
 .dlg.pkd .pke{color:var(--muted);padding:14px 8px}
 .dlg.pkd .pks{display:flex;flex-direction:column;gap:8px}
 .dlg.pkd .pks .btn{justify-content:flex-start;width:100%}
 .dlg.pkd .btn svg.i{width:17px;height:17px;margin-right:4px;vertical-align:-3px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .cn.ed .card.addp{outline:none}
+
+.cn .card.dragging{opacity:.35}
+.cn .pan .chips{display:flex;flex-wrap:wrap;gap:8px}
+.cn .pan .chp{height:34px;padding:0 13px;border-radius:999px;border:1px solid var(--ln);background:var(--s2);color:var(--tx);font:inherit;font-size:13.5px;font-weight:560;display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.cn .pan .chp.on{background:var(--acc);border-color:var(--acc);color:var(--onacc)}
+.cn .pan .chp.add{background:none;border-style:dashed;color:var(--mu)}
+.cn .pan .chp svg.i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.cn .pan .chp:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+/* Aviso de versión nueva, con el diseño de Portal Cine */
+#cupd{position:fixed;right:22px;bottom:22px;z-index:60;width:min(430px,calc(100vw - 32px));display:flex;gap:14px;align-items:flex-start;padding:16px 16px 16px 16px;border-radius:18px;background:var(--s1);background:color-mix(in srgb,var(--s1) 92%,transparent);border:1px solid var(--ln);color:var(--tx);box-shadow:0 24px 60px -20px rgba(0,0,0,.6);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);font-family:var(--ff);animation:cupdIn .45s cubic-bezier(.2,.8,.2,1)}
+#cupd[hidden]{display:none}
+body:not(.cine) #cupd{--s1:var(--card);--s2:var(--soft);--s3:var(--line);--ln:var(--line);--tx:var(--text);--mu:var(--muted);--ff:inherit}
+@keyframes cupdIn{from{opacity:0;transform:translateY(16px) scale(.98)}to{opacity:1;transform:none}}
+#cupd .ic{width:40px;height:40px;border-radius:12px;background:var(--acc);color:var(--onacc);display:grid;place-items:center;flex:none}
+#cupd .ic svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+#cupd .ic.spin svg{animation:cupdSpin 1.2s linear infinite}@keyframes cupdSpin{to{transform:rotate(360deg)}}
+#cupd .tx{flex:1;min-width:0}
+#cupd b{display:block;font-size:15px;font-weight:650;margin:1px 0 3px}
+#cupd p{margin:0;font-size:13.5px;line-height:1.4;color:var(--mu)}
+#cupd .bar{height:4px;border-radius:4px;background:var(--s3);margin-top:10px;overflow:hidden}
+#cupd .bar i{display:block;height:100%;width:40%;border-radius:4px;background:var(--acc);animation:cupdBar 1.4s ease-in-out infinite}@keyframes cupdBar{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+#cupd .ac{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+#cupd .ac button{height:34px;padding:0 14px;border-radius:10px;border:1px solid var(--ln);background:var(--s2);color:var(--tx);font:inherit;font-size:13.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+#cupd .ac button.pri{background:var(--acc);border-color:var(--acc);color:var(--onacc)}
+#cupd .ac button:focus-visible,#cupd .x:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#cupd .x{width:28px;height:28px;border-radius:8px;border:0;background:none;color:var(--mu);font-size:20px;line-height:1;cursor:pointer;flex:none;margin:-4px -4px 0 0}
+#cupd .x:hover{background:var(--s2);color:var(--tx)}

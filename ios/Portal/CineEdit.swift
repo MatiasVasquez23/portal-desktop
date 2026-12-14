@@ -78,7 +78,7 @@ struct CineEditView: View {
         .navigationViewStyle(.stack)
         .preferredColorScheme(lite ? .light : .dark)
         .tint(Cine.accent(acc))
-        .sheet(item: $pickSec) { SectionPagesView(store: store, section: $0.id) }
+        .sheet(item: $pickSec) { SectionPagesView(store: store, section: $0.id, snap: false) }
         .onAppear {
             key = start.isEmpty ? (all.first.map { store.k($0) } ?? "") : start
             if start.isEmpty { tab = all.isEmpty ? 2 : 0 }
@@ -141,16 +141,22 @@ struct CineEditView: View {
                 }
                 TextField("Descripción", text: Binding(get: { ex.desc }, set: { v in store.setExtra(s) { $0.desc = v } }), axis: .vertical)
                     .lineLimit(1...3)
-                Picker("Sección", selection: Binding(get: { ex.sec }, set: { v in
-                    if v == "\u{1}new" { newName = ""; newSection = true } else { store.setExtra(s) { $0.sec = v } }
-                })) {
-                    Text("Ninguna").tag("")
-                    ForEach(store.sections) { x in Text(x.name).tag(x.name) }
-                    Text("＋ Nueva sección…").tag("\u{1}new")
+            }
+            Section(header: Text("Secciones"), footer: Text("Filas donde aparece. Puede estar en varias a la vez.")) {
+                let mine = store.secs(of: s)
+                ForEach(store.sections) { x in
+                    Button { store.toggle(s, in: x.name) } label: {
+                        HStack {
+                            Text(x.name).foregroundColor(.primary)
+                            Spacer()
+                            if mine.contains(x.name) { Image(systemName: "checkmark").foregroundColor(Cine.accent(acc)) }
+                        }
+                    }
                 }
+                Button { newName = ""; newSection = true } label: { Label("Nueva sección", systemImage: "plus") }
             }
             if s.url != SiteStore.iptv.url {
-                Section("Orden") {
+                Section("Orden en la lista general") {
                     Button { store.move(s, by: -1) } label: { Label("Mover antes", systemImage: "arrow.left") }
                     Button { store.move(s, by: 1) } label: { Label("Mover después", systemImage: "arrow.right") }
                 }
@@ -172,7 +178,7 @@ struct CineEditView: View {
     // MARK: secciones
 
     @ViewBuilder private var sectionsTab: some View {
-        Section(footer: Text(store.sections.isEmpty ? "Cada sección es una fila del inicio. Crea una y elige sus páginas al tiro." : "Cada sección es una fila del inicio. Toca «Elegir páginas» para decidir qué páginas van ahí, ya creadas o nuevas. Arrastra para cambiar el orden.")) {
+        Section(footer: Text(store.sections.isEmpty ? "Cada sección es una fila del inicio. Crea una y elige sus páginas al tiro." : "Cada sección es una fila del inicio. En «Elegir páginas» decides qué páginas van y en qué orden; una página puede estar en varias secciones. Con «Editar», abajo, cambias el orden de las filas.")) {
             ForEach(store.sections) { sec in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -180,7 +186,7 @@ struct CineEditView: View {
                         Spacer()
                         Button("Renombrar") { renameTo = sec.name; renaming = sec.name }.buttonStyle(.borderless)
                     }
-                    let n = all.filter { store.extra($0).sec == sec.name }.count
+                    let n = store.memberKeys(sec.name).count
                     Button { pickSec = SecRef(id: sec.name) } label: {
                         Label(n == 0 ? "Elegir páginas" : n == 1 ? "Elegir páginas (1 página)" : "Elegir páginas (\(n) páginas)", systemImage: "square.grid.2x2")
                     }
@@ -208,7 +214,7 @@ struct CineEditView: View {
         newName = ""
         guard !n.isEmpty else { return }
         if !store.sections.contains(where: { $0.name == n }) { store.sections.append(CineSec(name: n, shape: 1)) }
-        if tab == 0, let s = site { store.setExtra(s) { $0.sec = n } }
+        if tab == 0, let s = site { store.add(s, to: n) }
         // En la pestaña Secciones, la sección nueva abre al tiro su lista de páginas.
         if tab == 1 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { pickSec = SecRef(id: n) } }
     }
@@ -290,68 +296,97 @@ struct CineEditView: View {
 /// Nombre de una sección, para abrir su lista de páginas.
 struct SecRef: Identifiable { let id: String }
 
-/// Todas las páginas (ya creadas e IPTV) con una marca cada una: las marcadas quedan en la sección.
-/// También deja agregar una página nueva directo en la sección.
+/// Las páginas de una sección, en su orden (se arrastran para ordenarlas), y debajo las demás para agregarlas.
+/// Una página puede estar en varias secciones: agregarla aquí no la saca de las otras.
 struct SectionPagesView: View {
     @ObservedObject var store: SiteStore
     let section: String
+    /// Desde «Editar el inicio» no se toma otra foto para deshacer: ya se tomó al abrir.
+    var snap = true
     @Environment(\.dismiss) private var dismiss
-    @State private var on: Set<String> = []
+    @State private var order: [String] = []
     @State private var query = ""
     @State private var newName = ""
     @State private var newURL = ""
     @State private var ready = false
+    @State private var mode: EditMode = .inactive
     @AppStorage("cn_lite") private var lite = false
     @AppStorage("cn_acc") private var acc = 0
 
-    private var all: [Site] {
-        let l = store.ordered
-        let inSec = l.filter { store.extra($0).sec == section }
-        let rest = l.filter { store.extra($0).sec != section }
+    private func site(_ key: String) -> Site? { store.ordered.first { store.k($0) == key } }
+    private var others: [Site] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        return (inSec + rest).filter { q.isEmpty || $0.name.lowercased().contains(q) || $0.url.lowercased().contains(q) }
+        return store.ordered.filter { !order.contains(store.k($0)) && (q.isEmpty || $0.name.lowercased().contains(q) || $0.url.lowercased().contains(q)) }
     }
+
+    private func row(_ s: Site, note: String) -> some View {
+        HStack(spacing: 12) {
+            CineImage(img: store.extra(s).img, name: s.name)
+                .frame(width: 54, height: 32)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(s.name).foregroundColor(.primary).lineLimit(1)
+                Text(note).font(.caption).foregroundColor(.secondary).lineLimit(1)
+            }
+        }
+    }
+    private func host(_ s: Site) -> String { s.url == SiteStore.iptv.url ? "Canales de TV en vivo" : (URL(string: s.url)?.host ?? s.url) }
 
     var body: some View {
         NavigationView {
             List {
-                Section(footer: Text("Marca las páginas que van en «\(section)». Una página está en una sola sección.")) {
-                    ForEach(all) { s in
-                        let key = store.k(s)
-                        let sec = store.extra(s).sec
-                        Button {
-                            if on.contains(key) { on.remove(key) } else { on.insert(key) }
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: on.contains(key) ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 22)).foregroundColor(on.contains(key) ? Cine.accent(acc) : .secondary)
-                                CineImage(img: store.extra(s).img, name: s.name)
-                                    .frame(width: 54, height: 32)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(s.name).foregroundColor(.primary).lineLimit(1)
-                                    Text(!sec.isEmpty && sec != section ? "Ahora en \(sec)" : (s.url == SiteStore.iptv.url ? "Canales de TV en vivo" : (URL(string: s.url)?.host ?? s.url)))
-                                        .font(.caption).foregroundColor(.secondary).lineLimit(1)
+                Section(header: Text(order.isEmpty ? "Todavía no hay páginas aquí" : "En «\(section)», en este orden"),
+                        footer: Text(mode == .active ? "Arrastra desde las tres rayas para cambiar el orden." : "Toca «Ordenar» para cambiar el orden. El signo menos la saca solo de esta sección.")) {
+                    ForEach(order, id: \.self) { key in
+                        if let s = site(key) {
+                            HStack {
+                                row(s, note: host(s))
+                                Spacer()
+                                if mode != .active {
+                                    Button { withAnimation { order.removeAll { $0 == key } } } label: {
+                                        Image(systemName: "minus.circle.fill").font(.system(size: 22)).foregroundColor(.red)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityLabel("Sacar \(s.name) de \(section)")
                                 }
                             }
                         }
                     }
+                    .onMove { order.move(fromOffsets: $0, toOffset: $1) }
+                    if order.count > 1 {
+                        Button(mode == .active ? "Listo, ya está ordenado" : "Ordenar") { withAnimation { mode = mode == .active ? .inactive : .active } }
+                    }
                 }
-                Section("Página nueva en esta sección") {
-                    TextField("Nombre (opcional)", text: $newName)
-                    TextField("Dirección, por ejemplo kick.com", text: $newURL)
-                        .textInputAutocapitalization(.never).keyboardType(.URL).autocorrectionDisabled()
-                    Button { addNew() } label: { Label("Agregar a «\(section)»", systemImage: "plus") }
-                        .disabled(SiteStore.normalize(newURL) == nil)
+                if mode != .active {
+                    Section(footer: Text("Toca una página para agregarla al final de «\(section)». Si ya está en otra sección, queda en las dos.")) {
+                        ForEach(others) { s in
+                            Button { withAnimation { order.append(store.k(s)) } } label: {
+                                HStack {
+                                    let in2 = store.secs(of: s).filter { $0 != section }
+                                    row(s, note: in2.isEmpty ? host(s) : "También en " + in2.joined(separator: ", "))
+                                    Spacer()
+                                    Image(systemName: "plus.circle.fill").font(.system(size: 22)).foregroundColor(Cine.accent(acc))
+                                }
+                            }
+                        }
+                    }
+                    Section("Página nueva en esta sección") {
+                        TextField("Nombre (opcional)", text: $newName)
+                        TextField("Dirección, por ejemplo kick.com", text: $newURL)
+                            .textInputAutocapitalization(.never).keyboardType(.URL).autocorrectionDisabled()
+                        Button { addNew() } label: { Label("Agregar a «\(section)»", systemImage: "plus") }
+                            .disabled(SiteStore.normalize(newURL) == nil)
+                    }
                 }
             }
+            .environment(\.editMode, $mode)
             .searchable(text: $query, prompt: "Buscar página")
             .navigationTitle(section)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Guardar") { store.setPages(on, in: section); dismiss() }.fontWeight(.semibold)
+                    Button("Guardar") { if snap { store.snapshot() }; store.setMembers(order, in: section); dismiss() }.fontWeight(.semibold)
                 }
             }
         }
@@ -361,13 +396,14 @@ struct SectionPagesView: View {
         .onAppear {
             guard !ready else { return }
             ready = true
-            on = Set(store.ordered.filter { store.extra($0).sec == section }.map { store.k($0) })
+            order = store.memberKeys(section)
         }
     }
 
     private func addNew() {
         guard let s = store.add(name: newName, url: newURL) else { return }
-        on.insert(store.k(s))
+        let key = store.k(s)
+        if !order.contains(key) { order.append(key) }
         newName = ""
         newURL = ""
     }

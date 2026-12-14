@@ -361,7 +361,7 @@ function closeModal(v) { $('#modal').hidden = true; $('#modal').innerHTML = ''; 
 
 // ---------- lista compartida ----------
 async function loadSites() {
-  try { const r = await fetch(API + '?t=' + Date.now()); if (!r.ok) throw 0; const j = await r.json(); sites = j.sites || []; localStorage.setItem('sites', JSON.stringify(sites)); if (Array.isArray(j.favs)) { favs = j.favs.filter(x => typeof x === 'string'); localStorage.setItem('favs', JSON.stringify(favs)); } if (typeof cineLoaded === 'function') cineLoaded(j); } catch {}
+  try { const r = await fetch(API + '?t=' + Date.now()); if (!r.ok) throw 0; const j = await r.json(); sites = j.sites || []; localStorage.setItem('sites', JSON.stringify(sites)); if (Array.isArray(j.favs)) { favs = j.favs.filter(x => typeof x === 'string'); localStorage.setItem('favs', JSON.stringify(favs)); } window.lastLoad = j; if (typeof cineLoaded === 'function') cineLoaded(j); } catch {}
   buildItems(); if (typeof cineOn === 'function' && cineOn()) cineRender(); else renderHome();
 }
 async function saveSites() {
@@ -382,14 +382,15 @@ async function addSite(sec) {
     if (sec === '+') { sec = await newSec(true); if (!sec) return; }
   }
   if (dup) {
-    // Ya estaba: si se eligió una sección, se mueve ahí en vez de duplicarla.
-    if (sec && dup.sec !== sec) { if (typeof snap === 'function') snap(); dup.sec = sec; if (typeof cxs === 'object' && cxs[favKey(dup.url)]) delete cxs[favKey(dup.url)].sec; if (typeof saveLocal === 'function') saveLocal(); saveSites(); toast('Ya estaba en la lista: la puse en ' + sec); }
-    else toast('Ya está en la lista');
+    // Ya estaba: si se eligió una sección, se suma a esa sección (sigue en las que ya tenía) en vez de duplicarla.
+    const k = favKey(dup.url), inS = typeof secsOf === 'function' && secsOf(k, cineItems()).includes(sec);
+    if (sec && !inS && typeof addToSec === 'function') { snap(); addToSec(sec, k); saveLocal(); saveSites(); toast('Ya estaba en la lista: la agregué a ' + sec); }
+    else toast(sec ? 'Ya está en ' + sec : 'Ya está en la lista');
     return;
   }
   let h = 0; for (const c of n) h = (h * 31 + c.charCodeAt(0)) | 0;
   const s = { name: n, url: u, color: Math.abs(h) % 8 }; if (sec) s.sec = sec;
-  sites.push(s); if (typeof saveLocal === 'function') saveLocal(); saveSites();
+  sites.push(s); if (sec && typeof addToSec === 'function') addToSec(sec, favKey(u)); if (typeof saveLocal === 'function') saveLocal(); saveSites();
 }
 async function ownerLogin() {
   const c = await ask('Código de dueño', 'Escribe tu código para agregar y quitar apps.', { input: true, ok: 'Entrar' }); if (!c) return;
@@ -488,10 +489,21 @@ async function devicesBody(pb) {
 }
 
 // ---------- actualización ----------
-window.portal.onUpdate(info => {
-  const u = $('#upd'); u.hidden = false;
-  u.innerHTML = `<span>${esc(info.text)}</span>${info.ready ? '<button class="btn primary" id="ui">Reiniciar y actualizar</button>' : ''}`;
-  if (info.ready) $('#ui').onclick = () => window.portal.installUpdate();
-});
+// Aviso flotante abajo a la derecha (se ve encima del inicio nuevo y del de antes). info null = se quita.
+let updClosed = '';
+function showUpdate(info) {
+  let u = $('#cupd');
+  if (!info || !info.text) { if (u) u.hidden = true; return; }
+  if (updClosed === info.text) return;
+  if (!u) { u = document.createElement('div'); u.id = 'cupd'; u.setAttribute('role', 'status'); document.body.appendChild(u); }
+  const sp = !info.ready && /^Descargando/.test(info.text), warn = !info.ready && !sp;
+  const svg = info.ready ? '<path d="M5 12.5l4.5 4.5L19 7.5"/>' : warn ? '<path d="M12 8v5M12 16.5v.5"/><circle cx="12" cy="12" r="9"/>' : '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>';
+  u.innerHTML = `<div class="ic${sp ? ' spin' : ''}"><svg viewBox="0 0 24 24">${svg}</svg></div><div class="tx"><b>${info.ready ? 'Actualización lista' : warn ? 'Actualización' : 'Actualizando Portal'}</b><p>${esc(info.text)}</p>${sp ? '<div class="bar"><i></i></div>' : ''}${info.ready ? '<div class="ac"><button class="pri" id="ui">Reiniciar y actualizar</button><button id="ul">Al cerrar Portal</button></div>' : ''}</div><button class="x" id="ux" title="Cerrar aviso" aria-label="Cerrar aviso">×</button>`;
+  u.hidden = false;
+  if (info.ready) { $('#ui').onclick = () => window.portal.installUpdate(); $('#ul').onclick = () => { updClosed = info.text; u.hidden = true; toast('Se instala sola cuando cierres Portal'); }; }
+  $('#ux').onclick = () => { updClosed = info.text; u.hidden = true; };
+}
+window.portal.onUpdate(showUpdate);
+if (window.portal.getUpdate) window.portal.getUpdate().then(showUpdate).catch(() => {});
 
 refresh(); loadSites();

@@ -16,9 +16,12 @@ struct CineExtra: Codable, Equatable {
 }
 
 /// Una sección del inicio (fila con nombre y forma de tarjeta).
+/// Si tiene `items`, esas son sus páginas y en ese orden (una página puede estar en varias secciones).
+/// Si no (datos antiguos), son las páginas cuyo "sec" es su nombre.
 struct CineSec: Codable, Equatable, Identifiable {
     var name: String
     var shape: Int
+    var items: [String]? = nil
     var id: String { name }
 }
 
@@ -80,13 +83,16 @@ final class SiteStore: ObservableObject {
         let n = new.trimmingCharacters(in: .whitespaces)
         guard !n.isEmpty, n != old, !sections.contains(where: { $0.name == n }),
               let i = sections.firstIndex(where: { $0.name == old }) else { return }
+        fixItems()
         sections[i].name = n
-        for (key, var e) in extras where e.sec == old { e.sec = n; extras[key] = e }
+        syncSec()
     }
 
+    /// Borra la sección; sus páginas siguen en la lista y en sus otras secciones.
     func deleteSection(_ name: String) {
+        fixItems()
         sections.removeAll { $0.name == name }
-        for (key, var e) in extras where e.sec == name { e.sec = ""; extras[key] = e }
+        syncSec()
     }
 
     /// Lo nuevo de Portal Cine que viene del servidor (si el servidor ya lo guarda). Solo completa, no borra lo de este iPhone.
@@ -115,8 +121,14 @@ final class SiteStore: ObservableObject {
         if let secs = j["sections"] as? [[String: Any]], !secs.isEmpty {
             var out = sections
             for o in secs {
-                guard let n = o["name"] as? String, !n.isEmpty, !out.contains(where: { $0.name == n }) else { continue }
-                out.append(CineSec(name: n, shape: (o["shape"] as? Int).map { (0...3).contains($0) ? $0 : 1 } ?? 1))
+                guard let n = o["name"] as? String, !n.isEmpty else { continue }
+                // Las páginas de cada sección (y su orden) vienen de la lista compartida cuando el servidor las tiene.
+                let items = (o["items"] as? [Any])?.compactMap { $0 as? String }
+                if let i = out.firstIndex(where: { $0.name == n }) {
+                    if let items = items { out[i].items = items }
+                } else {
+                    out.append(CineSec(name: n, shape: (o["shape"] as? Int).map { (0...3).contains($0) ? $0 : 1 } ?? 1, items: items))
+                }
             }
             if out != sections { sections = out }
         }
@@ -170,15 +182,81 @@ final class SiteStore: ObservableObject {
         return s
     }
 
-    /// Deja en la sección justo las páginas marcadas: las demás que estaban ahí salen de ella.
-    func setPages(_ keys: Set<String>, in sec: String) {
-        snapshot()
-        if !sections.contains(where: { $0.name == sec }) { sections.append(CineSec(name: sec, shape: 1)) }
-        for s in sites + [SiteStore.iptv] {
-            let on = keys.contains(k(s)), was = extra(s).sec == sec
-            if on && !was { setExtra(s) { $0.sec = sec } }
-            if !on && was { setExtra(s) { $0.sec = "" } }
+    // MARK: secciones (una página puede estar en varias, cada una con su propio orden)
+
+    /// Llaves de las páginas de una sección, en su orden.
+    func memberKeys(_ name: String) -> [String] {
+        guard let sec = sections.first(where: { $0.name == name }) else { return [] }
+        let all = ordered
+        if let items = sec.items {
+            let have = Set(all.map { k($0) })
+            return items.filter { have.contains($0) }
         }
+        return all.filter { extra($0).sec == name }.map { k($0) }
+    }
+    func members(_ name: String) -> [Site] {
+        let all = ordered
+        return memberKeys(name).compactMap { key in all.first { k($0) == key } }
+    }
+    /// Nombres de las secciones donde está una página.
+    func secs(of s: Site) -> [String] {
+        let key = k(s)
+        return sections.filter { memberKeys($0.name).contains(key) }.map(\.name)
+    }
+    func isIn(_ s: Site, _ name: String) -> Bool { memberKeys(name).contains(k(s)) }
+
+    /// Pasa las secciones antiguas (sin lista) a lista propia antes de cambiar algo.
+    private func fixItems() {
+        var out = sections
+        for i in out.indices where out[i].items == nil { out[i].items = memberKeys(out[i].name) }
+        if out != sections { sections = out }
+    }
+    /// "sec" de cada página queda como su primera sección: lo leen los aparatos que todavía no se actualizan.
+    private func syncSec() {
+        var x = extras
+        for s in sites + [SiteStore.iptv] {
+            let key = k(s)
+            let first = sections.first { ($0.items ?? []).contains(key) }?.name ?? ""
+            var e = x[key] ?? CineExtra()
+            if e.sec != first { e.sec = first; x[key] = e }
+        }
+        if x != extras { extras = x }
+    }
+
+    /// Deja en la sección justo estas páginas y en este orden. Las demás secciones no cambian.
+    func setMembers(_ keys: [String], in name: String) {
+        fixItems()
+        var seen = Set<String>()
+        let list = keys.filter { seen.insert($0).inserted }
+        if let i = sections.firstIndex(where: { $0.name == name }) { sections[i].items = list }
+        else { sections.append(CineSec(name: name, shape: 1, items: list)) }
+        syncSec()
+    }
+
+    /// Pone o saca una página de una sección (al poner, queda al final).
+    func toggle(_ s: Site, in name: String) {
+        var l = memberKeys(name)
+        let key = k(s)
+        if let i = l.firstIndex(of: key) { l.remove(at: i) } else { l.append(key) }
+        setMembers(l, in: name)
+    }
+    func add(_ s: Site, to name: String) {
+        guard !isIn(s, name) else { return }
+        setMembers(memberKeys(name) + [k(s)], in: name)
+    }
+
+    /// Mueve una página dentro de su sección (antes de la llave `to`, o al final si no hay).
+    func moveInSec(_ name: String, key: String, before to: String?) {
+        var l = memberKeys(name)
+        guard let i = l.firstIndex(of: key), key != to else { return }
+        l.remove(at: i)
+        if let to = to, let j = l.firstIndex(of: to) { l.insert(key, at: j) } else { l.append(key) }
+        setMembers(l, in: name)
+    }
+    func moveInSec(_ name: String, from: IndexSet, to: Int) {
+        var l = memberKeys(name)
+        l.move(fromOffsets: from, toOffset: to)
+        setMembers(l, in: name)
     }
 
     /// Trae las páginas que ya tienes en la tele/celular (mismo servidor que usa Android).
