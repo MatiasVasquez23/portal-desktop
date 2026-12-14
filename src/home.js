@@ -300,14 +300,15 @@ function layoutMetrics() {
   $('#app').style.zoom = U;
   $('#app').style.height = (innerHeight / U) + 'px';
 }
-function refresh() { applyTheme(); layoutMetrics(); topBar(); renderHome(); foot(); startBackdrop(); if (panelOpen) renderPanel(); }
-let rz = 0; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { layoutMetrics(); topBar(); renderHome(); foot(); drawBackdrop(); }, 90); });
+function refresh() { if (typeof cineOn === 'function' && cineOn()) { clearInterval(bdTimer); cineRefresh(); if (panelOpen) renderPanel(); return; } document.body.classList.remove('cine', 'lite'); applyTheme(); layoutMetrics(); topBar(); renderHome(); foot(); startBackdrop(); if (panelOpen) renderPanel(); }
+let rz = 0; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (typeof cineOn === 'function' && cineOn()) { cineRender(); return; } layoutMetrics(); topBar(); renderHome(); foot(); drawBackdrop(); }, 90); });
 
 // ---------- teclado ----------
 addEventListener('keydown', e => {
   if (e.key === 'Escape') { if (!$('#modal').hidden) { closeModal(null); return; } if (panelOpen) { closePanel(); return; } }
   if (e.target.matches && e.target.matches('input')) return;
   if (!$('#modal').hidden || panelOpen && e.key.startsWith('Arrow')) return;
+  if (typeof cineOn === 'function' && cineOn()) { cineKey(e); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l' || e.key === '/') { e.preventDefault(); $('#q').focus(); return; }
   if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && owner && items[cur] && items[cur].url) { e.preventDefault(); toggleFav(items[cur].url); return; }
   const g = document.querySelector('.grid'), cols = g ? +g.dataset.cols : 1, list = !!document.querySelector('.list');
@@ -360,12 +361,12 @@ function closeModal(v) { $('#modal').hidden = true; $('#modal').innerHTML = ''; 
 
 // ---------- lista compartida ----------
 async function loadSites() {
-  try { const r = await fetch(API + '?t=' + Date.now()); if (!r.ok) throw 0; const j = await r.json(); sites = j.sites || []; localStorage.setItem('sites', JSON.stringify(sites)); if (Array.isArray(j.favs)) { favs = j.favs.filter(x => typeof x === 'string'); localStorage.setItem('favs', JSON.stringify(favs)); } } catch {}
-  buildItems(); renderHome();
+  try { const r = await fetch(API + '?t=' + Date.now()); if (!r.ok) throw 0; const j = await r.json(); sites = j.sites || []; localStorage.setItem('sites', JSON.stringify(sites)); if (Array.isArray(j.favs)) { favs = j.favs.filter(x => typeof x === 'string'); localStorage.setItem('favs', JSON.stringify(favs)); } if (typeof cineLoaded === 'function') cineLoaded(j); } catch {}
+  buildItems(); if (typeof cineOn === 'function' && cineOn()) cineRender(); else renderHome();
 }
 async function saveSites() {
   try {
-    const r = await fetch(API, { method: 'PUT', headers: { 'X-Owner-Key': owner, 'Content-Type': 'application/json' }, body: JSON.stringify({ version: 1, sites }) });
+    const r = await fetch(API, { method: 'PUT', headers: { 'X-Owner-Key': owner, 'Content-Type': 'application/json' }, body: JSON.stringify(typeof secs === 'undefined' ? { version: 1, sites } : { version: 1, sites, sections: secs, iptv: iptvX }) });
     if (r.status === 403) { toast('El código ya no es válido'); owner = ''; localStorage.removeItem('owner'); } else if (!r.ok) throw 0; else { localStorage.setItem('sites', JSON.stringify(sites)); toast('Lista publicada'); }
   } catch { toast('No pude guardar. Revisa tu internet.'); await loadSites(); }
   refresh();
@@ -424,6 +425,7 @@ function toggle(s, label, key, def, fn) {
   c.firstChild.onclick = () => { if (fn) fn.set(!on); else { put(key, !on); } refresh(); }; s.appendChild(c);
 }
 function customizeBody(pb) {
+  if (typeof cineOn === 'function') srow(sec(pb, 'Portal Cine', 0), 'Volver al inicio nuevo', 'Imagen grande, secciones e imágenes por página.', '›', () => { put('cine', true); closePanel(); refresh(); });
   const a = sec(pb, 'Colores', 0);
   chips(a, 'Modo', 'mode', ['Claro', 'Oscuro', 'Del aparato'], 0); swatches(a); chips(a, 'Tono del modo oscuro', 'theme', ['Pizarra', 'Negro', 'Medianoche'], 2);
   const b = sec(pb, 'Inicio', 1);
@@ -458,7 +460,8 @@ async function settingsBody(pb) {
   const ver = await window.portal.version();
   srow(c, 'Versión', '', ver);
   srow(c, 'Buscar actualizaciones', 'Se instalan solas; esto fuerza la revisión.', 'Revisar', async () => { toast('Buscando…'); const r = await window.portal.checkUpdate(); toast(r); });
-  srow(c, 'Personalizar', 'Colores, estilo, tarjetas y fondo.', '›', openCustomize);
+  if (typeof cineOn === 'function' && cineOn()) srow(c, 'Editar el inicio', 'Imágenes, secciones, colores, letra y fondo.', '›', () => { closePanel(); cineEdit('theme'); });
+  else srow(c, 'Personalizar', 'Colores, estilo, tarjetas y fondo.', '›', openCustomize);
   if (panelKind === 's' && !$('#pb').contains(b)) return;
 }
 async function devicesBody(pb) {
