@@ -36,6 +36,9 @@ struct HomeView: View {
     @State private var searching = false
     @State private var tab = ""
     @State private var heroKey = ""
+    @State private var pickSec: SecRef?
+    @State private var addTo = ""
+    @State private var askSec: Site?
 
     @AppStorage("cn_lite") private var lite = false
     @AppStorage("cn_acc") private var acc = 0
@@ -96,8 +99,8 @@ struct HomeView: View {
                 heroView
                 if showTabs && !store.sections.isEmpty { tabsView }
                 ForEach(rows) { r in rowView(r) }
-                if rows.allSatisfy({ $0.items.isEmpty && !$0.tools }) {
-                    Text(tab.isEmpty ? "Todavía no hay apps en la lista." : "Esta sección está vacía. Toca el lápiz, elige una tarjeta y ponla en esta sección.")
+                if rows.allSatisfy({ $0.items.isEmpty && !$0.tools && !$0.grid }) {
+                    Text("Todavía no hay apps en la lista.")
                         .font(.footnote).foregroundColor(muted).padding(.horizontal, 16).padding(.vertical, 12)
                 }
                 HStack {
@@ -116,11 +119,18 @@ struct HomeView: View {
         .sheet(isPresented: $editing) { CineEditView(store: store, start: editKey) }
         .sheet(isPresented: $settings) { SettingsView() }
         .sheet(isPresented: $searching) { SearchView(items: items, pick: { go($0) }, openAddress: { goAddress($0) }) }
-        .alert("Agregar página", isPresented: $adding) {
+        .sheet(item: $pickSec) { SectionPagesView(store: store, section: $0.id) }
+        .alert(addTo.isEmpty ? "Agregar página" : "Página nueva en \(addTo)", isPresented: $adding) {
             TextField("Nombre", text: $name)
             TextField("Dirección (https://…)", text: $url).textInputAutocapitalization(.never).keyboardType(.URL)
-            Button("Agregar") { store.add(name: name, url: url); name = ""; url = "" }
-            Button("Cancelar", role: .cancel) { name = ""; url = "" }
+            Button("Agregar") { added() }
+            Button("Cancelar", role: .cancel) { name = ""; url = ""; addTo = "" }
+        }
+        .confirmationDialog(askSec.map { "¿En qué sección va \($0.name)?" } ?? "", isPresented: Binding(get: { askSec != nil }, set: { if !$0 { askSec = nil } }), titleVisibility: .visible) {
+            ForEach(store.sections) { sec in
+                Button(sec.name) { if let s = askSec { store.setExtra(s) { $0.sec = sec.name } }; askSec = nil }
+            }
+            Button("Sin sección") { askSec = nil }
         }
         .onChange(of: store.sections) { secs in
             if !tab.isEmpty && !secs.contains(where: { $0.name == tab }) { tab = "" }
@@ -243,7 +253,7 @@ struct HomeView: View {
     // MARK: filas
 
     @ViewBuilder private func rowView(_ r: CineRow) -> some View {
-        if r.tools || !r.items.isEmpty {
+        if r.tools || r.grid || !r.items.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(r.title).font(.title3.weight(.semibold)).foregroundColor(text)
@@ -264,6 +274,8 @@ struct HomeView: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: sz.width, maximum: sz.width), spacing: 10, alignment: .leading)],
                               alignment: .leading, spacing: 14) {
                         ForEach(r.items) { it in card(it, shape: it.ex.shape >= 0 ? it.ex.shape : r.shape) }
+                        // En la pestaña de una sección: elegir qué páginas van ahí (ya creadas o nuevas).
+                        tool("plus", r.items.isEmpty ? "Agregar páginas a esta sección" : "Agregar páginas") { pickSec = SecRef(id: r.title) }
                     }
                     .padding(.horizontal, 16)
                 } else {
@@ -312,6 +324,16 @@ struct HomeView: View {
             Button { go(it) } label: { Label("Abrir", systemImage: "play.fill") }
             Button { withAnimation { heroKey = it.key } } label: { Label("Mostrar arriba", systemImage: "rectangle.topthird.inset.filled") }
             Button { edit(it.key) } label: { Label("Editar tarjeta", systemImage: "slider.horizontal.3") }
+            if !it.resume && !store.sections.isEmpty {
+                Menu {
+                    ForEach(store.sections) { sec in
+                        Button { store.snapshot(); store.setExtra(it.site) { $0.sec = sec.name } } label: {
+                            if it.ex.sec == sec.name { Label(sec.name, systemImage: "checkmark") } else { Text(sec.name) }
+                        }
+                    }
+                    Button("Sin sección") { store.snapshot(); store.setExtra(it.site) { $0.sec = "" } }
+                } label: { Label(it.ex.sec.isEmpty ? "Poner en una sección" : "Cambiar de sección", systemImage: "square.grid.2x2") }
+            }
             if !it.isIptv {
                 Button(role: .destructive) {
                     store.snapshot()
@@ -346,6 +368,18 @@ struct HomeView: View {
     private func goAddress(_ typed: String) {
         guard let u = SiteStore.normalize(typed) else { return }
         open = Site(name: URL(string: u)?.host ?? u, url: u)
+    }
+
+    /// Después de escribir la dirección: si venía de una sección queda ahí; si no, se pregunta en cuál va.
+    private func added() {
+        let sec = addTo
+        let s = store.add(name: name, url: url)
+        name = ""; url = ""; addTo = ""
+        guard let s = s else { return }
+        if !sec.isEmpty { store.setExtra(s) { $0.sec = sec } }
+        else if !store.sections.isEmpty && store.extra(s).sec.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { askSec = s }
+        }
     }
 
     private func edit(_ key: String) {

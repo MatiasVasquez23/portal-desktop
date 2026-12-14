@@ -67,15 +67,15 @@ window.cineLoaded = j => {
     saveLocal();
   }
 };
-function setField(it, f, v) {
-  snap();
+function setField(it, f, v) { snap(); applyField(it, f, v); shareSave(); cineRender(); }
+// Cambia un dato de una tarjeta sin guardar ni redibujar (para cambiar varias de una vez).
+function applyField(it, f, v) {
   const shared = owner && !(f === 'img' && v && !/^https:/.test(v));
   if (it.idx >= 0 && shared) { const s = sites[it.idx]; if (v === undefined || v === '') delete s[f]; else s[f] = v; }
   if (it.url === FAV_IPTV && shared) { if (v === undefined || v === '') delete iptvX[f]; else iptvX[f] = v; }
   // Copia local siempre: así nada se pierde aunque el servidor todavía no guarde estos datos.
   cxs[it.key] = cxs[it.key] || {};
   cxs[it.key][f] = v === '' || v === undefined ? null : v;
-  shareSave(); cineRender();
 }
 
 // ---------- deshacer ----------
@@ -169,7 +169,13 @@ function cineRender() {
       tl.push(['split', 'Dividir pantalla', openSplitDialog], ['pen', 'Editar el inicio', () => cineEdit('card')], ['gear', 'Ajustes', openSettings]);
       tl.forEach(([i, n, f]) => { const c = document.createElement('button'); c.className = 'card tool s2'; c.innerHTML = `<div class="in"></div><div class="tl">${ci(i)}${esc(n)}</div>`; c.onclick = f; c.onmouseenter = () => kFocus(grid.length - 1, line.indexOf(o), false); const o = { el: c, tool: true }; strip.appendChild(c); line.push(o); });
     }
-    if (!line.length && ed) strip.innerHTML = '<div class="empty" style="padding:6px 0">Sección vacía: elige una tarjeta y ponla en esta sección.</div>';
+    // En cada sección (al editar, o en su pestaña) hay una tarjeta para elegir qué páginas van ahí.
+    if (r.kind === 'sec' && (ed || r.wrap)) {
+      const c = document.createElement('button'); c.className = 'card tool addp s' + (r.def === 3 ? 1 : r.def); c.title = 'Elegir las páginas de ' + r.sec;
+      c.innerHTML = `<div class="in"></div><div class="tl">${ci('plus')}${line.length ? 'Agregar páginas' : 'Agregar páginas a esta sección'}</div>`;
+      const o = { el: c, tool: true }; c.onclick = () => pickPages(r.sec); c.onmouseenter = () => locate(c, false);
+      strip.appendChild(c); line.push(o);
+    }
     sc.appendChild(strip); rw.appendChild(sc);
     if (line.length) grid.push(line);
   });
@@ -279,7 +285,7 @@ function cineKey(e) {
   const cur2 = grid[kr] && grid[kr][kc];
   if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && owner && cur2 && cur2.it) { e.preventDefault(); toggleFav(cur2.it.url); return true; }
   if (e.key.toLowerCase() === 'e' && !e.ctrlKey && !e.metaKey && cur2 && cur2.it && !ed) { e.preventDefault(); selKey = cur2.it.key; cineEdit('card'); return true; }
-  if (e.key === 'Enter' && ed && kr >= 0) { e.preventDefault(); if (cur2 && cur2.it) { moving = !moving; kPaint(false); } return true; }
+  if (e.key === 'Enter' && ed && kr >= 0) { e.preventDefault(); if (cur2 && cur2.it) { moving = !moving; kPaint(false); } else if (cur2 && cur2.tool) cur2.el.click(); return true; }
   if (!e.key.startsWith('Arrow')) return false;
   e.preventDefault();
   if (moving && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { moveSel(e.key === 'ArrowLeft' ? -1 : 1); return true; }
@@ -363,7 +369,7 @@ function pCard(bd, ft) {
   if (it.idx < 0) nm.disabled = true;
   lbl(c2, 'Sección'); const se = h('select', 'fld'); c2.appendChild(se);
   se.innerHTML = '<option value="">Sin sección</option>' + secs.map(s => `<option${s.name === it.sec ? ' selected' : ''}>${esc(s.name)}</option>`).join('') + '<option value="+">Nueva sección…</option>';
-  se.onchange = async () => { let v = se.value; if (v === '+') { v = await ask('Nueva sección', 'Por ejemplo: Deportes, Anime, Películas.', { input: true, ok: 'Crear' }); if (!v) { renderPanel2(document.querySelector('.cn')); return; } v = v.slice(0, 40); if (!secs.some(s => s.name === v)) secs.push({ name: v, shape: 1 }); } setField(it, 'sec', v || undefined); };
+  se.onchange = async () => { let v = se.value; if (v === '+') { v = await newSec(true); if (!v) { renderPanel2(document.querySelector('.cn')); return; } } setField(it, 'sec', v || undefined); };
   lbl(bd, 'Descripción'); const ds = h('input', 'fld'); ds.value = it.desc || ''; ds.maxLength = 140; ds.placeholder = 'Se ve debajo del nombre en la imagen grande'; ds.onchange = () => setField(it, 'desc', ds.value.trim() || undefined); bd.appendChild(ds);
   if (it.idx >= 0) {
     lbl(bd, 'Color');
@@ -385,6 +391,8 @@ function pSecs(bd, ft) {
     inp.onchange = () => { const v = inp.value.trim(); if (!v || secs.some(x => x !== s && x.name === v)) { inp.value = s.name; return; } snap(); const old = s.name; s.name = v; sites.forEach(x => { if (x.sec === old) x.sec = v; }); Object.values(cxs).forEach(x => { if (x.sec === old) x.sec = v; }); if (iptvX.sec === old) iptvX.sec = v; if (tab === old) tab = v; shareSave(); cineRender(); };
     r.appendChild(inp);
     const b = (ic, t, fn) => { const x = h('button', '', ci(ic)); x.title = t; x.setAttribute('aria-label', t); x.onclick = fn; r.appendChild(x); };
+    const n = cineItems().filter(x => x.sec === s.name).length;
+    const pk = h('button', 'pk2', `${ci('grid')}<span>${n ? n + (n === 1 ? ' página' : ' páginas') : 'Elegir páginas'}</span>`); pk.title = 'Elegir qué páginas van en ' + s.name; pk.onclick = () => pickPages(s.name); r.appendChild(pk);
     b('au', 'Subir', () => { if (!i) return; snap(); secs.splice(i - 1, 0, secs.splice(i, 1)[0]); shareSave(); cineRender(); });
     b('ad', 'Bajar', () => { if (i === secs.length - 1) return; snap(); secs.splice(i + 1, 0, secs.splice(i, 1)[0]); shareSave(); cineRender(); });
     b('trash', 'Borrar sección', async () => { if (!await ask('Borrar «' + s.name + '»', 'Las apps no se borran: pasan a «Más apps».', { ok: 'Borrar', danger: true })) return; snap(); secs.splice(i, 1); sites.forEach(x => { if (x.sec === s.name) delete x.sec; }); Object.values(cxs).forEach(x => { if (x.sec === s.name) delete x.sec; }); if (iptvX.sec === s.name) delete iptvX.sec; shareSave(); cineRender(); });
@@ -392,8 +400,8 @@ function pSecs(bd, ft) {
     const sg = seg(bd, SHAPES, s.shape, k => { snap(); s.shape = k; shareSave(); cineRender(); }); sg.style.margin = '-2px 0 8px';
     l.appendChild(sg);
   });
-  if (!secs.length) bd.appendChild(h('div', 'nt', 'Todavía no hay secciones. Crea una y después, en «Tarjeta», pon cada app en su sección.'));
-  const add = pb('', ci('plus') + 'Nueva sección', async () => { const v = await ask('Nueva sección', 'Por ejemplo: Deportes, Anime, Películas.', { input: true, ok: 'Crear' }); if (!v) return; if (secs.some(s => s.name === v)) { toast('Ya existe'); return; } snap(); secs.push({ name: v.slice(0, 40), shape: 1 }); shareSave(); cineRender(); });
+  bd.appendChild(h('div', 'nt', secs.length ? 'Toca el botón de páginas de una sección para elegir qué páginas van ahí, ya creadas o nuevas.' : 'Todavía no hay secciones. Crea una y elige sus páginas al tiro.'));
+  const add = pb('', ci('plus') + 'Nueva sección', async () => { const v = await newSec(); if (v) pickPages(v); });
   add.style.marginTop = '10px'; bd.appendChild(add);
   if (!owner) bd.appendChild(h('div', 'nt', 'Sin el código de dueño, las secciones quedan solo en este aparato.'));
   ft.appendChild(pb('pri', 'Listo', () => cineEdit(null)));
@@ -457,3 +465,77 @@ function pTheme(bd, ft) {
 
 // Arranque: home.js ya dibujó el inicio de antes; si Portal Cine está activo lo reemplazamos.
 if (cineOn()) refresh();
+
+// ---------- elegir páginas de una sección ----------
+// Pide el nombre y crea la sección (si ya existe, la usa). Devuelve el nombre, o null si se canceló.
+async function newSec(quiet) {
+  let v = await ask('Nueva sección', 'Por ejemplo: Deportes, Anime, Películas.', { input: true, ok: 'Crear' });
+  if (!v) return null; v = v.slice(0, 40);
+  if (!secs.some(s => s.name === v)) { if (!quiet) snap(); secs.push({ name: v, shape: 1 }); if (!quiet) { shareSave(); cineRender(); } }
+  return v;
+}
+// Lista con todas las páginas (ya creadas e IPTV): las marcadas quedan en la sección, las desmarcadas salen de ella.
+function pickPages(secName) {
+  const all = cineItems(), m = $('#modal'), was = new Set(all.filter(x => x.sec === secName).map(x => x.key)), on = new Set(was);
+  if (panelOpen) closePanel();
+  m.hidden = false;
+  m.innerHTML = `<div class="dlg pkd"><h2>Páginas de «${esc(secName)}»</h2><p>Marca las páginas que van en esta sección. Una página está en una sola sección.</p>
+    <input id="pkq" placeholder="Buscar página" autocomplete="off" spellcheck="false">
+    <div class="pkl" id="pkl"></div>
+    <div class="bt">${owner ? `<button class="btn" id="pkn" style="margin-right:auto">${ci('plus')}Página nueva</button>` : ''}<button class="btn" id="pkc">Cancelar</button><button class="btn primary" id="pko">Guardar</button></div></div>`;
+  const l = $('#pkl');
+  const draw = () => {
+    const q = $('#pkq').value.trim().toLowerCase();
+    const list = all.filter(x => !q || x.name.toLowerCase().includes(q) || x.host.toLowerCase().includes(q));
+    // primero las que ya están en la sección, después las demás
+    list.sort((a, b) => (was.has(b.key) - was.has(a.key)));
+    l.innerHTML = list.length ? '' : '<div class="pke">No hay páginas con ese nombre.</div>';
+    list.forEach(it => {
+      const r = document.createElement('label'); r.className = 'pkr';
+      const other = it.sec && it.sec !== secName ? `<em>ahora en ${esc(it.sec)}</em>` : '';
+      r.innerHTML = `<input type="checkbox"${on.has(it.key) ? ' checked' : ''}><i style="background:${bgOf(it)}"></i><span><b>${esc(it.name)}</b><small>${esc(it.host)}</small></span>${other}`;
+      r.querySelector('input').onchange = e => { if (e.target.checked) on.add(it.key); else on.delete(it.key); count(); };
+      l.appendChild(r);
+    });
+  };
+  const count = () => { const n = on.size; $('#pko').textContent = n ? `Guardar (${n})` : 'Guardar'; };
+  const save = () => {
+    const ch = all.filter(x => on.has(x.key) !== was.has(x.key));
+    closeModal(null);
+    if (!ch.length) return;
+    snap();
+    if (!secs.some(s => s.name === secName)) secs.push({ name: secName, shape: 1 });
+    ch.forEach(x => applyField(x, 'sec', on.has(x.key) ? secName : undefined));
+    shareSave(); cineRender();
+    toast(on.size ? `«${secName}» tiene ${on.size} ${on.size === 1 ? 'página' : 'páginas'}` : `«${secName}» quedó vacía`);
+  };
+  $('#pkq').oninput = draw;
+  $('#pkc').onclick = () => closeModal(null);
+  $('#pko').onclick = save;
+  if ($('#pkn')) $('#pkn').onclick = () => { closeModal(null); addSite(secName); };
+  m.onmousedown = e => { if (e.target === m) closeModal(null); };
+  // flechas arriba y abajo para moverse por la lista; Escape cierra
+  m.querySelector('.dlg').onkeydown = e => {
+    if (e.key === 'Escape') { e.preventDefault(); closeModal(null); return; }
+    if (e.key === 'Enter' && e.target.id === 'pkq') { e.preventDefault(); const f = l.querySelector('input'); if (f) f.focus(); return; }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const f = [$('#pkq'), ...l.querySelectorAll('input'), ...m.querySelectorAll('.bt .btn')], i = f.indexOf(document.activeElement);
+    e.preventDefault(); const n = f[Math.max(0, Math.min(f.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]; if (n) n.focus();
+  };
+  draw(); count(); $('#pkq').focus();
+}
+// Al agregar una página nueva: en qué sección va. Devuelve el nombre, '' (sin sección) o null (cancelar).
+function chooseSec(name) {
+  return new Promise(res => {
+    const m = $('#modal'); m.hidden = false; modalRes = res;
+    m.innerHTML = `<div class="dlg pkd"><h2>¿En qué sección va ${esc(name)}?</h2><p>Puedes cambiarla después en Editar el inicio.</p><div class="pkl pks">
+      <button class="btn" data-s="">Sin sección</button>${secs.map(s => `<button class="btn" data-s="${esc(s.name)}">${esc(s.name)}</button>`).join('')}<button class="btn" data-s="+">${ci('plus')}Nueva sección…</button></div>
+      <div class="bt"><button class="btn" id="csc">Cancelar</button></div></div>`;
+    m.querySelectorAll('[data-s]').forEach(b => b.onclick = () => closeModal(b.dataset.s));
+    $('#csc').onclick = () => closeModal(null);
+    m.onmousedown = e => { if (e.target === m) closeModal(null); };
+    const bs = [...m.querySelectorAll('.btn')];
+    m.querySelector('.dlg').onkeydown = e => { if (e.key === 'Escape') { e.preventDefault(); closeModal(null); return; } if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return; e.preventDefault(); const i = bs.indexOf(document.activeElement); const n = bs[Math.max(0, Math.min(bs.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]; if (n) n.focus(); };
+    bs[0].focus();
+  });
+}

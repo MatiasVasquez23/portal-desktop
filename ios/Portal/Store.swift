@@ -160,10 +160,25 @@ final class SiteStore: ObservableObject {
         return t
     }
 
-    func add(name: String, url: String) {
-        guard let u = SiteStore.normalize(url) else { return }
+    /// Agrega una página (si ya estaba, no la repite) y devuelve la que quedó en la lista.
+    @discardableResult func add(name: String, url: String) -> Site? {
+        guard let u = SiteStore.normalize(url) else { return nil }
+        if let old = sites.first(where: { SiteStore.key($0.url) == SiteStore.key(u) }) { return old }
         let n = name.trimmingCharacters(in: .whitespaces)
-        sites.append(Site(name: n.isEmpty ? (URL(string: u)?.host ?? u) : n, url: u))
+        let s = Site(name: n.isEmpty ? (URL(string: u)?.host ?? u) : n, url: u)
+        sites.append(s)
+        return s
+    }
+
+    /// Deja en la sección justo las páginas marcadas: las demás que estaban ahí salen de ella.
+    func setPages(_ keys: Set<String>, in sec: String) {
+        snapshot()
+        if !sections.contains(where: { $0.name == sec }) { sections.append(CineSec(name: sec, shape: 1)) }
+        for s in sites + [SiteStore.iptv] {
+            let on = keys.contains(k(s)), was = extra(s).sec == sec
+            if on && !was { setExtra(s) { $0.sec = sec } }
+            if !on && was { setExtra(s) { $0.sec = "" } }
+        }
     }
 
     /// Trae las páginas que ya tienes en la tele/celular (mismo servidor que usa Android).

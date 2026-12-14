@@ -372,12 +372,24 @@ async function saveSites() {
   refresh();
 }
 async function removeSite(i) { const s = sites[i]; if (await ask('Quitar ' + (s.name || nameOf(s.url)), 'Se quitará de todos los aparatos.', { ok: 'Quitar', danger: true })) { sites.splice(i, 1); saveSites(); } }
-async function addSite() {
-  const t = await ask('Agregar sitio', 'Escribe la dirección, por ejemplo kick.com', { input: true, ok: 'Agregar' }); if (t === null) return;
+// sec: la sección donde va la página nueva (desde «Agregar páginas» de una sección). Sin sec, en el inicio nuevo se pregunta.
+async function addSite(sec) {
+  const t = await ask(typeof sec === 'string' ? 'Página nueva en ' + sec : 'Agregar sitio', 'Escribe la dirección, por ejemplo kick.com', { input: true, ok: 'Agregar' }); if (t === null) return;
   const u = norm(t); if (!u) { toast('Esa dirección no es válida'); return; }
-  if (sites.some(s => s.url.toLowerCase() === u.toLowerCase())) { toast('Ya está en la lista'); return; }
-  const n = nameOf(u); let h = 0; for (const c of n) h = (h * 31 + c.charCodeAt(0)) | 0;
-  sites.push({ name: n, url: u, color: Math.abs(h) % 8 }); saveSites();
+  const n = nameOf(u), dup = sites.find(s => s.url.toLowerCase() === u.toLowerCase());
+  if (typeof sec !== 'string' && typeof cineOn === 'function' && cineOn() && secs.length) {
+    sec = await chooseSec(dup ? dup.name || n : n); if (sec === null) return;
+    if (sec === '+') { sec = await newSec(true); if (!sec) return; }
+  }
+  if (dup) {
+    // Ya estaba: si se eligió una sección, se mueve ahí en vez de duplicarla.
+    if (sec && dup.sec !== sec) { if (typeof snap === 'function') snap(); dup.sec = sec; if (typeof cxs === 'object' && cxs[favKey(dup.url)]) delete cxs[favKey(dup.url)].sec; if (typeof saveLocal === 'function') saveLocal(); saveSites(); toast('Ya estaba en la lista: la puse en ' + sec); }
+    else toast('Ya está en la lista');
+    return;
+  }
+  let h = 0; for (const c of n) h = (h * 31 + c.charCodeAt(0)) | 0;
+  const s = { name: n, url: u, color: Math.abs(h) % 8 }; if (sec) s.sec = sec;
+  sites.push(s); if (typeof saveLocal === 'function') saveLocal(); saveSites();
 }
 async function ownerLogin() {
   const c = await ask('Código de dueño', 'Escribe tu código para agregar y quitar apps.', { input: true, ok: 'Entrar' }); if (!c) return;

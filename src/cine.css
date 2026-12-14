@@ -159,3 +159,24 @@ body.cine.lite .cn .card.on{box-shadow:0 0 0 3px var(--fr,#0E1424),0 18px 36px -
 .cn.nar .acts{overflow-x:auto;scrollbar-width:none;margin-right:calc(-1 * var(--pad));padding-right:var(--pad)}.cn.nar .acts::-webkit-scrollbar{display:none}
 .cn.nar .hb{height:40px;padding:0 15px;font-size:14.5px}
 .cn.nar .ebar{padding-left:16px}.cn.nar .ebar .pb2{padding:0 12px}
+/* elegir páginas de una sección */
+.cn .card.addp .in{background:transparent;border:2px dashed color-mix(in srgb,var(--tx) 32%,transparent)}
+.cn .card.addp .tl{color:var(--mu)}
+.cn .card.addp:hover .tl,.cn .card.addp.on .tl{color:var(--tx)}
+.cn .srw .pk2{width:auto;padding:0 10px;gap:6px;display:flex;align-items:center;font-size:13px;white-space:nowrap;background:var(--s3);color:var(--tx)}
+.dlg.pkd{width:min(520px,94vw);display:flex;flex-direction:column;max-height:88vh}
+.dlg.pkd .pkl{overflow:auto;flex:1;min-height:80px;max-height:52vh;margin:0 -6px 14px;padding:2px 6px}
+.dlg.pkd .pkr{display:flex;align-items:center;gap:12px;padding:8px 8px;border-radius:12px;cursor:pointer}
+.dlg.pkd .pkr:hover,.dlg.pkd .pkr:focus-within{background:var(--soft)}
+.dlg.pkd .pkr input{width:20px;height:20px;margin:0;accent-color:var(--acc);flex:none}
+.dlg.pkd .pkr input:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
+.dlg.pkd .pkr i{width:54px;height:32px;border-radius:7px;flex:none}
+.dlg.pkd .pkr span{display:flex;flex-direction:column;min-width:0;flex:1}
+.dlg.pkd .pkr b{font-weight:580;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dlg.pkd .pkr small{color:var(--muted);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dlg.pkd .pkr em{font-style:normal;font-size:12.5px;color:var(--muted);background:var(--soft);border-radius:8px;padding:3px 8px;white-space:nowrap}
+.dlg.pkd .pke{color:var(--muted);padding:14px 8px}
+.dlg.pkd .pks{display:flex;flex-direction:column;gap:8px}
+.dlg.pkd .pks .btn{justify-content:flex-start;width:100%}
+.dlg.pkd .btn svg.i{width:17px;height:17px;margin-right:4px;vertical-align:-3px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.cn.ed .card.addp{outline:none}
