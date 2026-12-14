@@ -28,6 +28,14 @@
   function url(st, ss) { return O + '/__ffmpeg?u=' + encodeURIComponent(st.orig) + '&mode=' + MODES[st.lvl] + (ss > 0 ? '&ss=' + Math.floor(ss) : ''); }
   function range(st) { return { length: 1, start: function () { return 0; }, end: function () { return st.dur; } }; }
 
+  // Marca el momento en que el video avisa que cargó (antes que los avisos de IPTVnator, que escuchan en el mismo video).
+  document.addEventListener('loadedmetadata', function (e) {
+    var v = e.target; if (!v || v.tagName !== 'VIDEO') return;
+    var st = S.get(v); if (!st) return;
+    // Título nuevo en el mismo reproductor: su "seguir desde" sí vale.
+    var o = srcOf(v); if (o && o !== st.orig) st.resumeDone = false;
+    st.lmNow = true; setTimeout(function () { st.lmNow = false; }, 0);
+  }, true);
   function install(v, st, dur) {
     st.pipe = true; st.dur = dur;
     if (!st.installed) {
@@ -35,7 +43,12 @@
       Object.defineProperty(v, 'duration', { configurable: true, get: function () { return st.pipe && st.dur > 0 ? st.dur : dProto.call(v); } });
       Object.defineProperty(v, 'currentTime', { configurable: true,
         get: function () { var t = tProto.get.call(v); return st.pipe ? st.off + t : t; },
-        set: function (x) { if (st.pipe) seekTo(v, st, +x); else tProto.set.call(v, x); } });
+        set: function (x) {
+          // IPTVnator vuelve a poner su "seguir desde" cada vez que el video carga. Portal recarga el video en cada salto,
+          // cambio de modo o reconexión: eso devolvía la película al punto donde se abrió. Solo vale la primera vez por título.
+          if (st.lmNow) { if (st.resumeDone) { log('se ignora el salto automático a ' + Math.round(+x) + ' s'); return; } st.resumeDone = true; }
+          if (st.pipe) seekTo(v, st, +x); else tProto.set.call(v, x);
+        } });
       Object.defineProperty(v, 'seekable', { configurable: true, get: function () { return st.pipe && st.dur > 0 ? range(st) : sProto.call(v); } });
     }
     try { v.dispatchEvent(new Event('durationchange')); } catch (e) {}
@@ -72,8 +85,20 @@
     if (st.lvl < 2) { st.busy = true; setMode(v, st, st.lvl + 1, why).then(function () { st.busy = false; }); }
     else if (!st.gaveUp) { st.gaveUp = true; toast('No se pudo reproducir este título con ningún modo. Prueba otro.'); }
   }
+  // Se quedó cargando (red lenta, el proveedor cortó, otro aparato usando la cuenta): primero se reconecta en el mismo punto y modo;
+  // solo si vuelve a pasar pronto se prueba otro modo.
+  function stalled(v, st) {
+    if (st.pipe && !st.busy && Date.now() - (st.stallTry || 0) > 120000) {
+      st.stallTry = Date.now();
+      var pos = st.off + tProto.get.call(v);
+      log('se reconecta en ' + Math.round(pos) + ' s ' + diag(v, st));
+      st.forceNext = true; st.forcePlay = true; seekTo(v, st, pos);
+      return;
+    }
+    escalate(v, st, 'Se quedó cargando.');
+  }
   async function watch(v, st, o) {
-    st.orig = o; st.lvl = 0; st.off = 0; st.dur = 0; st.pipe = false; st.stall = 0; st.noAud = 0; st.gaveUp = false; st.lastT = -1;
+    st.resumeDone = false; st.stallTry = 0; st.orig = o; st.lvl = 0; st.off = 0; st.dur = 0; st.pipe = false; st.stall = 0; st.noAud = 0; st.gaveUp = false; st.lastT = -1;
     var i = await info(st);
     log('video nuevo: ' + (i ? 'pipe=' + i.pipe + ' dur=' + Math.round(i.dur) : 'sin info'));
     if (st.orig === o && i && i.pipe && i.dur > 0) install(v, st, i.dur);
@@ -88,7 +113,7 @@
       any = true;
       var nt = tProto.get.call(v);
       if (v.error && v.error.code !== 1) { escalate(v, st, 'Falló.'); continue; }
-      if (v.readyState < 3 && !v.ended) { st.stall = (nt === st.lastT) ? st.stall + 1 : 0; if (st.stall >= 25) { st.stall = 0; escalate(v, st, 'Se quedó cargando.'); } } else st.stall = 0;
+      if (v.readyState < 3 && !v.ended && !v.paused) { st.stall = (nt === st.lastT) ? st.stall + 1 : 0; if (st.stall >= 25) { st.stall = 0; stalled(v, st); } } else st.stall = 0;
       st.lastT = nt;
       var ad = v.webkitAudioDecodedByteCount, vd = v.webkitVideoDecodedByteCount;
       if (typeof ad === 'number' && ad === 0 && vd > 50000 && nt > 8 && !v.muted && v.volume > 0 && !v.paused) { st.noAud++; if (st.noAud >= 5) { st.noAud = 0; escalate(v, st, 'Sin audio.'); } } else st.noAud = 0;
