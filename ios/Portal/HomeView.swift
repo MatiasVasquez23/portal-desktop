@@ -224,10 +224,11 @@ struct HomeView: View {
 
     private var navBar: some View {
         HStack(spacing: 18) {
-            HStack(spacing: 10) {
-                Image(systemName: "play.fill").font(.system(size: 13, weight: .bold)).foregroundColor(.white)
-                    .frame(width: 30, height: 30).background(accent, in: RoundedRectangle(cornerRadius: 8))
-                Text("Portal").font(.title3.weight(.semibold)).foregroundColor(text)
+            HStack(spacing: 8) {
+                Image("BrandMark").resizable().interpolation(.high).scaledToFit()
+                    .frame(width: 32, height: 32)
+                    .accessibilityHidden(true)
+                Text("Portal").font(.system(size: 22, weight: .semibold)).tracking(-0.5).foregroundColor(text)
             }
             Spacer()
             navButton("magnifyingglass", "Buscar") { searching = true }
