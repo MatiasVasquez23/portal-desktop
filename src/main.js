@@ -45,6 +45,7 @@ function layout() {
     barView.setBounds({ x: 0, y: 0, width: w, height: BAR });
     siteView.setBounds({ x: 0, y: full ? 0 : BAR, width: w, height: full ? h : h - BAR });
   }
+  updPlace();
 }
 // Pantalla dividida: 'h' dos lado a lado, 'v' dos uno sobre otro, 'q' cuatro en cuadrícula.
 function paneRects(w, H, top) {
@@ -76,7 +77,7 @@ function createWindow() {
   ['enter-full-screen', 'leave-full-screen', 'maximize', 'unmaximize', 'restore', 'resized'].forEach(ev => win.on(ev, () => { fullscreenColor(); relayout(); }));
   if (process.platform === 'win32') win.setMenuBarVisibility(false);
   win.on('close', () => { cfg.max = win.isMaximized(); if (!win.isMaximized() && !win.isFullScreen()) cfg.bounds = win.getBounds(); saveCfg(); });
-  win.on('closed', () => { win = null; homeView = barView = siteView = null; });
+  win.on('closed', () => { win = null; homeView = barView = siteView = updView = null; });
   layout();
 }
 
@@ -485,7 +486,11 @@ ipcMain.handle('get-adblock', () => cfg.adblock !== false);
 ipcMain.handle('set-adblock', (_e, on) => { cfg.adblock = !!on; saveCfg(); applyBlock(); return cfg.adblock; });
 ipcMain.handle('check-update', async () => { const r = await checkUpdate(true); return r; });
 ipcMain.on('install-update', () => installUpdate());
-ipcMain.handle('get-update', () => updateInfo);
+ipcMain.handle('get-update', () => (updateInfo && updateInfo.text !== updClosed ? updateInfo : null));
+ipcMain.on('upd-size', (_e, h) => { updH = Math.max(0, Math.min(400, Number(h) || 0)); updPlace(); });
+ipcMain.on('upd-close', () => { if (updateInfo) updClosed = updateInfo.text; updShown = false; updPlace(); });
+ipcMain.on('upd-theme', (_e, t) => { if (t && typeof t === 'object') { updTheme = t; if (updView) updView.webContents.send('upd-theme', t); } });
+ipcMain.handle('get-upd-theme', () => updTheme);
 ipcMain.on('palette-request', e => { if (palette) e.sender.send('palette', palette); });
 ipcMain.on('bar-ready', () => { if (palette) barView.webContents.send('palette', palette); sendBar(); });
 
@@ -523,7 +528,36 @@ function hardenSession() {
 
 // ---- actualización ----
 const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) > (y[i] || 0)) return true; if ((x[i] || 0) < (y[i] || 0)) return false; } return false; };
-const tell = i => { updateInfo = i; if (homeView) homeView.webContents.send('update', i); };
+const tell = i => {
+  updateInfo = i;
+  if (!i || !i.text || i.text === updClosed) { updShown = false; updPlace(); return; }
+  updEnsure(); updShown = true;
+  if (!updView.webContents.isLoading()) updView.webContents.send('update', i);
+  updPlace();
+};
+// El aviso vive en su propia capa, siempre encima: se ve en el inicio, en una página, en el IPTV y en pantalla dividida.
+let updView = null, updShown = false, updH = 0, updClosed = '', updTheme = null;
+function updEnsure() {
+  if (updView || !win) return;
+  updView = new WebContentsView({ webPreferences: prefs() });
+  updView.setBackgroundColor('#00000000');
+  updView.setVisible(false);
+  updView.setBounds({ x: 0, y: 0, width: 460, height: 220 });   // ancho real desde el principio, para medir bien el alto
+  updView.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  updView.webContents.on('will-navigate', e => e.preventDefault());
+  updView.webContents.loadFile(path.join(__dirname, 'upd.html'));
+}
+function updPlace() {
+  if (!win || !updView) return;
+  // Mientras ves algo a pantalla completa no aparece; sale apenas vuelves a la ventana normal.
+  if (!updShown || !updH || win.isFullScreen()) { updView.setVisible(false); return; }
+  const cb = win.contentView.getBounds();
+  const w = cb.width || win.getContentSize()[0], h = cb.height || win.getContentSize()[1];
+  const W = Math.min(460, w - 12), H = Math.min(updH, h - 12);
+  updView.setBounds({ x: w - W - 8, y: h - H - 6, width: W, height: H });
+  win.contentView.addChildView(updView);   // la vuelve a poner arriba de todo
+  updView.setVisible(true);
+}
 let winUpdater = null, macReady = null, macBusy = false;
 
 async function checkUpdate(manual) {
@@ -665,12 +699,12 @@ app.whenReady().then(async () => {
   cleanLeftovers();
   setTimeout(syncLearned, 8000); setInterval(syncLearned, 3 * 3600 * 1000);
   setTimeout(() => checkUpdate(false), 6000);
-  setInterval(() => checkUpdate(false), 4 * 3600 * 1000);
+  setInterval(() => checkUpdate(false), 3600 * 1000);
   app.on('activate', () => { if (!win) createWindow(); });
 });
 app.on('window-all-closed', () => app.quit());
 if (process.env.PORTAL_TEST) global.__portalReport = () => copyReport();
-if (process.env.PORTAL_TEST) global.__portal = { openIptv, get win() { return win; }, get home() { return homeView; }, get bar() { return barView; }, get site() { return siteView; }, openSite, closeSite, openSplit, B, get panes() { return panes; }, PICK_JS, cfgRef: () => cfg };
+if (process.env.PORTAL_TEST) global.__portal = { tell, get upd() { return updView; }, openIptv, get win() { return win; }, get home() { return homeView; }, get bar() { return barView; }, get site() { return siteView; }, openSite, closeSite, openSplit, B, get panes() { return panes; }, PICK_JS, cfgRef: () => cfg };
 if (process.env.PORTAL_TEST) {
   global.__portalState = () => ({ ready: blockReady, ghost: !!blocker, blocked: blockedCount });
   if (process.env.PORTAL_DRIVER) app.whenReady().then(() => require(process.env.PORTAL_DRIVER));

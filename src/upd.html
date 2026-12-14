@@ -1,0 +1,30 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'">
+<style>
+@font-face{font-family:"Instrument Sans";src:url(sans.ttf);font-weight:400 700}
+:root{--s1:#12151D;--s2:#1A1E29;--s3:#232838;--ln:#2A3040;--tx:#F4F6FA;--mu:#9AA2B3;--acc:#E50914;--onacc:#fff;--ff:"Instrument Sans",system-ui,sans-serif}
+*{box-sizing:border-box}
+html,body{margin:0;background:transparent;overflow:hidden;-webkit-font-smoothing:antialiased;user-select:none}
+body{padding:10px 10px 12px;font-family:var(--ff);letter-spacing:-.01em}
+#c{display:flex;gap:14px;align-items:flex-start;padding:16px;border-radius:18px;background:var(--s1);border:1px solid var(--ln);color:var(--tx);box-shadow:0 10px 26px -8px rgba(0,0,0,.55),0 0 0 1px rgba(0,0,0,.04);animation:in .45s cubic-bezier(.2,.8,.2,1)}
+#c[hidden]{display:none}
+@keyframes in{from{opacity:0;transform:translateY(14px) scale(.98)}to{opacity:1;transform:none}}
+.ic{width:40px;height:40px;border-radius:12px;background:var(--acc);color:var(--onacc);display:grid;place-items:center;flex:none}
+.ic svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.ic.spin svg{animation:spin 1.2s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+.tx{flex:1;min-width:0}
+b{display:block;font-size:15px;font-weight:650;margin:1px 0 3px}
+p{margin:0;font-size:13.5px;line-height:1.4;color:var(--mu)}
+.bar{height:4px;border-radius:4px;background:var(--s3);margin-top:10px;overflow:hidden}
+.bar i{display:block;height:100%;width:40%;border-radius:4px;background:var(--acc);animation:bar 1.4s ease-in-out infinite}@keyframes bar{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+.ac{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.ac button{height:34px;padding:0 14px;border-radius:10px;border:1px solid var(--ln);background:var(--s2);color:var(--tx);font:inherit;font-size:13.5px;font-weight:600;cursor:pointer;white-space:nowrap;transition:filter .15s,transform .15s}
+.ac button:hover{filter:brightness(1.12)}.ac button:active{transform:scale(.97)}
+.ac button.pri{background:var(--acc);border-color:var(--acc);color:var(--onacc)}
+button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.x{width:28px;height:28px;border-radius:8px;border:0;background:none;color:var(--mu);font:inherit;font-size:20px;line-height:1;cursor:pointer;flex:none;margin:-4px -4px 0 0}
+.x:hover{background:var(--s2);color:var(--tx)}
+</style></head><body>
+<div id="c" role="status" hidden></div>
+<script src="upd.js"></script>
+</body></html>

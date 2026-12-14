@@ -489,21 +489,19 @@ async function devicesBody(pb) {
 }
 
 // ---------- actualización ----------
-// Aviso flotante abajo a la derecha (se ve encima del inicio nuevo y del de antes). info null = se quita.
-let updClosed = '';
-function showUpdate(info) {
-  let u = $('#cupd');
-  if (!info || !info.text) { if (u) u.hidden = true; return; }
-  if (updClosed === info.text) return;
-  if (!u) { u = document.createElement('div'); u.id = 'cupd'; u.setAttribute('role', 'status'); document.body.appendChild(u); }
-  const sp = !info.ready && /^Descargando/.test(info.text), warn = !info.ready && !sp;
-  const svg = info.ready ? '<path d="M5 12.5l4.5 4.5L19 7.5"/>' : warn ? '<path d="M12 8v5M12 16.5v.5"/><circle cx="12" cy="12" r="9"/>' : '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>';
-  u.innerHTML = `<div class="ic${sp ? ' spin' : ''}"><svg viewBox="0 0 24 24">${svg}</svg></div><div class="tx"><b>${info.ready ? 'Actualización lista' : warn ? 'Actualización' : 'Actualizando Portal'}</b><p>${esc(info.text)}</p>${sp ? '<div class="bar"><i></i></div>' : ''}${info.ready ? '<div class="ac"><button class="pri" id="ui">Reiniciar y actualizar</button><button id="ul">Al cerrar Portal</button></div>' : ''}</div><button class="x" id="ux" title="Cerrar aviso" aria-label="Cerrar aviso">×</button>`;
-  u.hidden = false;
-  if (info.ready) { $('#ui').onclick = () => window.portal.installUpdate(); $('#ul').onclick = () => { updClosed = info.text; u.hidden = true; toast('Se instala sola cuando cierres Portal'); }; }
-  $('#ux').onclick = () => { updClosed = info.text; u.hidden = true; };
+// El aviso ahora vive en su propia capa (upd.html), encima de todo. Desde aquí solo se le pasan los colores del inicio.
+let updSent = '';
+function sendUpdTheme() {
+  if (!window.portal.updTheme) return;
+  const cs = getComputedStyle(document.body), g = n => cs.getPropertyValue(n).trim();
+  const cine = document.body.classList.contains('cine');
+  const t = cine ? { s1: g('--s1'), s2: g('--s2'), s3: g('--s3'), ln: g('--ln'), tx: g('--tx'), mu: g('--mu'), acc: g('--acc'), onacc: g('--onacc'), ff: g('--ff') }
+    : { s1: g('--card'), s2: g('--soft'), s3: g('--line'), ln: g('--line'), tx: g('--text'), mu: g('--muted'), acc: g('--acc'), onacc: g('--onacc') };
+  const k = JSON.stringify(t); if (k === updSent) return; updSent = k; window.portal.updTheme(t);
 }
-window.portal.onUpdate(showUpdate);
-if (window.portal.getUpdate) window.portal.getUpdate().then(showUpdate).catch(() => {});
+let updT = 0; const updSoon = () => { clearTimeout(updT); updT = setTimeout(sendUpdTheme, 120); };
+new MutationObserver(updSoon).observe(document.documentElement, { attributes: true, subtree: false, attributeFilter: ['class', 'style'] });
+new MutationObserver(updSoon).observe(document.body, { attributes: true, attributeFilter: ['class', 'style'] });
+setTimeout(sendUpdTheme, 400);
 
 refresh(); loadSites();
