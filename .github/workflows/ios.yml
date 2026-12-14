@@ -2,6 +2,7 @@ name: ios
 on:
   push:
     branches: [ios-work]
+    tags: ['v*']
     paths: ['ios/**', '.github/workflows/ios.yml']
   workflow_dispatch:
 permissions:
@@ -31,6 +32,8 @@ jobs:
           name: Portal-ipa
           path: ios/Portal.ipa
       - name: Publicar IPA
+        # Solo publica con un tag de versión (vX.Y.Z) o desde la rama ios-work; "Run workflow" solo compila.
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
