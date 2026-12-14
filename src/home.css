@@ -13,6 +13,7 @@ body.scene #glow{display:none}body.scene #bd{display:block}
 #top{display:flex;align-items:center;gap:16px;padding:28px var(--pad) 0}
 .brand{display:flex;align-items:center;gap:12px;font:560 28px/1 "Instrument Sans";letter-spacing:-.035em;white-space:nowrap}
 .logo{width:34px;height:34px;border-radius:10px;background:var(--acc);display:grid;place-items:center;color:var(--onacc)}
+.brand .mk{width:36px;height:36px;display:block;flex:none}
 .search{flex:1;max-width:520px;margin-left:36px;display:flex;align-items:center;gap:10px;height:46px;padding:0 14px;border-radius:12px;background:var(--card);border:1px solid var(--line);color:var(--muted);transition:border-color .2s,box-shadow .2s}
 .search:focus-within{border:2px solid var(--acc);padding:0 13px;box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 18%,transparent)}
 .search input{flex:1;min-width:0;border:0;background:none;outline:none;font:inherit;color:var(--text);user-select:text}

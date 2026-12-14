@@ -279,7 +279,7 @@ function paintFocus(scroll) {
 function focusTile(i, scroll) { if (cur === i && document.querySelector('.tile.on')) return; cur = i; paintFocus(scroll); }
 function topBar() {
   const t = $('#top'); t.className = narrow ? 'n' : '';
-  t.innerHTML = `<div class="brand"><div class="logo">${ico('ring')}</div><span>Portal</span></div>
+  t.innerHTML = `<div class="brand"><img class="mk" src="brand.svg" alt=""><span>Portal</span></div>
   <label class="search">${ico('search')}<input id="q" placeholder="Ir a una página" autocomplete="off" spellcheck="false"></label>
   <div class="sp"></div><span id="clock"></span>
   <button class="btn ${narrow ? 'ic' : ''}" id="bD" title="Pantalla dividida" aria-label="Pantalla dividida"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.500"/><path d="M12 4v16"/></svg>${narrow ? '' : '<span>Dividir pantalla</span>'}</button>
