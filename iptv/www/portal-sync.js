@@ -7,6 +7,24 @@
   var owner = ck('portal_owner'); API = ck('portal_sync_api') || API;
   var STATE = 'portal.sync.state', DBS = /^(iptvnator|ngStorage)$/, SKIP = /^(portal\.sync|workspace-last-restorable-route|volume|playlist-switcher:|xtream-(collection-items|recent-items|playback-positions)|.*(position|recent|history|progress|last-|lastplayed|resume|cache|epg).*)/i;
   var busy = false;
+  // Equipos lentos (TV antiguas): la sincronización nunca debe trabar la app. Todo con límites de tamaño y de tiempo.
+  var MAXROWS = 300, MAXLS = 200000, MAXJSON = 3000000, fails = 0, lite = false;
+  function logx(m) { try { fetch('/__log?m=' + encodeURIComponent('[sync] ' + m), { cache: 'no-store' }).catch(function () {}); } catch (e) {} }
+  function tfetch(url, opt, ms) {
+    opt = opt || {};
+    var c = typeof AbortController === 'function' ? new AbortController() : null, t = null;
+    if (c) { opt.signal = c.signal; t = setTimeout(function () { try { c.abort(); } catch (e) {} }, ms || 15000); }
+    return fetch(url, opt).then(function (r) { clearTimeout(t); return r; }, function (e) { clearTimeout(t); throw e; });
+  }
+  function idle(fn, ms) {
+    var run = function () { if (typeof requestIdleCallback === 'function') requestIdleCallback(fn, { timeout: 10000 }); else setTimeout(fn, 0); };
+    setTimeout(run, ms);
+  }
+  function playing() {
+    var v = document.querySelectorAll('video');
+    for (var i = 0; i < v.length; i++) if (!v[i].paused && !v[i].ended) return true;
+    return false;
+  }
   // Aviso breve en pantalla: así se ve qué hace la sincronización (nada queda en silencio).
   function note(text) {
     try {
@@ -43,17 +61,30 @@
   function req(r) { return new Promise(function (ok, no) { r.onsuccess = function () { ok(r.result); }; r.onerror = function () { no(r.error); }; }); }
   function openDb(name, ver) { return new Promise(function (ok, no) { var r = ver ? indexedDB.open(name, ver) : indexedDB.open(name); r.onsuccess = function () { ok(r.result); }; r.onerror = function () { no(r.error); }; r.onblocked = function () { no(new Error('bloqueada')); }; }); }
 
-  async function names() { return (await indexedDB.databases()).map(function (d) { return d.name; }).filter(function (n) { return DBS.test(n); }); }
+  // Motores web antiguos (algunas TV) no tienen indexedDB.databases(): se usa la base conocida.
+  async function names() {
+    if (typeof indexedDB.databases !== 'function') return ['iptvnator'];
+    return (await indexedDB.databases()).map(function (d) { return d.name; }).filter(function (n) { return DBS.test(n); });
+  }
 
   async function snapshot() {
     var out = { ls: {}, idb: {} }, i;
-    for (i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (!SKIP.test(k)) out.ls[k] = localStorage.getItem(k); }
+    for (i = 0; i < localStorage.length; i++) {
+      var k = localStorage.key(i);
+      if (SKIP.test(k)) continue;
+      var lv = localStorage.getItem(k);
+      if (lv && lv.length > MAXLS) continue;
+      out.ls[k] = lv;
+    }
     var list = await names();
     for (var n = 0; n < list.length; n++) {
       var db = await openDb(list[n]), d = { stores: {} };
       for (var s = 0; s < db.objectStoreNames.length; s++) {
         var sn = db.objectStoreNames[s], st = db.transaction(sn).objectStore(sn);
-        var rows = await req(st.getAll()), keys = await req(st.getAllKeys());
+        // Las tablas grandes (catálogos de canales y películas) no se sincronizan: cada aparato baja las suyas.
+        var rows = await req(st.getAll(null, MAXROWS + 1));
+        if (rows.length > MAXROWS) continue;
+        var keys = await req(st.getAllKeys(null, MAXROWS + 1));
         d.stores[sn] = { rows: rows.map(function (r, j) { return { k: enc(keys[j]), v: enc(r) }; }), kp: st.keyPath };
       }
       db.close(); out.idb[list[n]] = d;
@@ -86,6 +117,8 @@
       var db = await openDb(name), src = snap.idb[name].stores;
       for (var sn in src) {
         if (!db.objectStoreNames.contains(sn)) continue;
+        if (src[sn].rows.length > MAXROWS) continue;
+        if ((await req(db.transaction(sn).objectStore(sn).count())) > MAXROWS) continue;
         var tx = db.transaction(sn, 'readwrite'), st = tx.objectStore(sn);
         await req(st.clear());
         src[sn].rows.forEach(function (r) { if (st.keyPath !== null) st.put(dec(r.v)); else st.put(dec(r.v), dec(r.k)); });
@@ -97,12 +130,17 @@
 
   async function tick() {
     if (busy) return; busy = true;
+    var guard = setTimeout(function () { busy = false; fails++; logx('tiempo agotado'); }, 45000);
     try {
-      var meta = await (await fetch(API + '?meta=1', { cache: 'no-store' })).json();
-      var snap = await snapshot(), json = JSON.stringify(snap), h = hash(json), st = readState();
+      // Nunca mientras se ve algo (ni con la ventana minimizada): la película no se toca.
+      if (playing()) { busy = false; clearTimeout(guard); return; }
+      var meta = await (await tfetch(API + '?meta=1', { cache: 'no-store' }, 12000)).json();
+      var snap = await snapshot(), json = JSON.stringify(snap);
+      if (json.length > MAXJSON) { logx('datos muy grandes, no se sincroniza (' + json.length + ')'); busy = false; clearTimeout(guard); return; }
+      var h = hash(json), st = readState();
       var pull = meta.v > st.v && (!owner || h === st.h || (st.v === 0 && count(snap) === 0));
       if (pull) {
-        var full = await (await fetch(API, { cache: 'no-store' })).json();
+        var full = await (await tfetch(API, { cache: 'no-store' }, 30000)).json();
         if (full.data) {
           await apply(JSON.parse(await unpack(full.data))); writeState({ v: full.v, h: hash(JSON.stringify(await snapshot())) });
           // Recargar solo cuando no se está viendo nada (nunca cortar una película ni una serie).
@@ -111,20 +149,36 @@
             for (var i = 0; i < vids.length; i++) if (!vids[i].paused || vids[i].currentTime > 0) busyVid = true;
             if (!busyVid) { clearInterval(wait); note('Playlists actualizadas desde tu otro aparato'); setTimeout(function () { location.reload(); }, 800); }
           }, 3000);
-          busy = false; return;
+          fails = 0; busy = false; clearTimeout(guard); return;
         }
       } else if (!owner && count(snap) > 0 && meta.v === 0) {
         if (!localStorage.getItem('portal.sync.hint')) { localStorage.setItem('portal.sync.hint', '1'); note('Para que tus otros aparatos reciban estas playlists, ingresa tu código de dueño en Portal'); }
       } else if (owner && h !== st.h && (count(snap) > 0 || st.v > 0)) {
         var v = Date.now();
-        var r = await fetch(API, { method: 'PUT', headers: { 'X-Owner-Key': owner, 'Content-Type': 'application/json' }, body: JSON.stringify({ v: v, data: await pack(json) }) });
+        var r = await tfetch(API, { method: 'PUT', headers: { 'X-Owner-Key': owner, 'Content-Type': 'application/json' }, body: JSON.stringify({ v: v, data: await pack(json) }) }, 30000);
         if (r.ok) { writeState({ v: v, h: h }); }
         else if (r.status === 403) { if (!sessionStorage.getItem('portal.sync.bad')) { sessionStorage.setItem('portal.sync.bad', '1'); note('Código de dueño no válido: vuelve a ingresarlo en Portal para sincronizar'); } }
       }
-    } catch (e) { try { localStorage.setItem('portal.sync.err', String((e && e.message) || e)); } catch (x) {} }
+      fails = 0;
+    } catch (e) {
+      fails++;
+      var msg = String((e && e.message) || e);
+      try { localStorage.setItem('portal.sync.err', msg); } catch (x) {}
+      logx('error: ' + msg);
+    }
+    clearTimeout(guard);
     busy = false;
   }
-  setTimeout(tick, 1500);
-  setInterval(tick, 20000);
-  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') tick(); });
+  // Se espera a que la app termine de cargar y a que el equipo esté libre; si falla, espera más cada vez (sin molestar ni mostrar errores).
+  function loop() {
+    var wait = Math.min(600000, (lite ? 120000 : 60000) * Math.pow(2, Math.min(fails, 3)));
+    setTimeout(function () { idle(function () { tick().then(loop, loop); }, 0); }, wait);
+  }
+  function start() {
+    tfetch('/__lite', { cache: 'no-store' }, 3000).then(function (r) { return r.text(); }).then(function (t) { lite = t === '1'; }, function () {}).then(function () {
+      idle(function () { tick().then(loop, loop); }, lite ? 20000 : 8000);
+    });
+  }
+  if (document.readyState === 'complete') start(); else addEventListener('load', start);
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden' && !busy) tick(); });
 })();

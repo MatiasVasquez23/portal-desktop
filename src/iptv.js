@@ -196,15 +196,35 @@ async function dlMetaFor(url) {
   const m = await p; if (!m) dlMeta.delete(url);
   return m;
 }
+// Conexiones al proveedor, compartidas por todos los videos de este equipo. Si el proveedor empieza a rechazar
+// (por ejemplo porque otro aparato está viendo con la misma cuenta), se abren menos; cuando vuelve a responder bien, se suben de a una.
+const dlLimits = new Map();
+function dlLimit(url) {
+  let h; try { h = new URL(url).hostname; } catch { h = url; }
+  let L = dlLimits.get(h); if (!L) { L = { cur: DL_CONNS, act: 0, ok: 0, cut: 0 }; dlLimits.set(h, L); }
+  return L;
+}
+function dlBad(L, why) {
+  if (Date.now() - L.cut < 2000) return;
+  L.cut = Date.now(); L.ok = 0;
+  const n = Math.max(2, Math.floor(L.cur * 0.6));
+  if (n < L.cur) { L.cur = n; logFf(`el proveedor rechaza conexiones (${why}): se usan ${n}`); }
+}
+function dlGood(L) { if (++L.ok >= L.cur && L.cur < DL_CONNS) { L.cur++; L.ok = 0; } }
+// Un trozo no se da por perdido mientras el reproductor siga conectado (antes, 5 fallos cortaban el video y quedaba en pausa).
 async function dlChunk(m, url, a, b, isClosed, hold) {
-  for (let t = 0; t < 5 && !isClosed(); t++) {
+  const L = dlLimit(url), t0 = Date.now();
+  for (let t = 0; !isClosed() && Date.now() - t0 < 180000; t++) {
+    L.act++;
     try {
       const r = await dlRequest(m.final, a, b, 0, m.jar.slice(), hold);
-      if ((r.status === 206 || r.status === 200) && r.body.length === b - a + 1) return r.body;
+      if ((r.status === 206 || r.status === 200) && r.body.length === b - a + 1) { dlGood(L); return r.body; }
+      if (r.status === 403 || r.status === 429 || r.status === 458 || r.status >= 500) dlBad(L, 'HTTP ' + r.status);
       logFf(`trozo ${a}-${b}: HTTP ${r.status} (${r.body.length} bytes), se reintenta`);
-    } catch (e) { if (isClosed()) break; logFf(`trozo ${a}-${b}: ${e.code || e.message} ${e.msg2 || ''}, se reintenta`); }
-    await sleepMs(400 + t * 600);
-    if (t === 1) { dlMeta.delete(url); const nm = await dlMetaFor(url); if (nm) { m.final = nm.final; m.jar = nm.jar; } }
+    } catch (e) { if (isClosed()) break; dlBad(L, e.code || e.message); logFf(`trozo ${a}-${b}: ${e.code || e.message} ${e.msg2 || ''}, se reintenta`); }
+    finally { L.act--; }
+    await sleepMs(Math.min(5000, 400 + t * 600));
+    if (t % 4 === 1) { dlMeta.delete(url); const nm = await dlMetaFor(url); if (nm) { m.final = nm.final; m.jar = nm.jar; } }
   }
   throw new Error('trozo fallido');
 }
@@ -235,7 +255,9 @@ async function serveDl(req, res, url) {
       const b = ready.get(nextW); ready.delete(nextW); nextW++;
       wrote += b.length; if (res.write(b) === false) { waiting = true; res.once('drain', () => { waiting = false; pump(); }); break; }
     }
-    while (!closed && !waiting && inflight < DL_CONNS && pos <= end && inflight + ready.size < DL_CONNS + 10) {
+    const L = dlLimit(url);
+    // Siempre al menos un trozo en curso por video; el resto, según lo que el proveedor acepte en este momento.
+    while (!closed && !waiting && inflight < DL_CONNS && (inflight === 0 || L.act < L.cur) && pos <= end && inflight + ready.size < DL_CONNS + 10) {
       const i = nextIdx++, a = pos, b = Math.min(end, a + sizeOf(i) - 1);
       pos = b + 1; inflight++;
       dlChunk(m, url, a, b, () => closed, hold).then(buf => { inflight--; if (!closed) { ready.set(i, buf); pump(); } }, () => { inflight--; if (!closed) fail(); });
