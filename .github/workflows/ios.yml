@@ -20,8 +20,12 @@ jobs:
       - name: Compilar (sin firmar)
         working-directory: ios
         run: |
+          # El iPhone lleva el mismo número de versión que el computador (sirve para el aviso de actualización).
+          V=$(node -p "require('../package.json').version")
+          echo "Versión $V"
           xcodebuild -project Portal.xcodeproj -scheme Portal -configuration Release -sdk iphoneos \
-            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION="$V" build
       - name: Empaquetar IPA
         working-directory: ios
         run: |

@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Una tarjeta del inicio.
 struct CineItem: Identifiable {
@@ -18,12 +19,15 @@ private struct CineRow: Identifiable {
     var items: [CineItem]
     var tools = false
     var grid = false
+    /// Nombre de la sección cuando la fila es una sección (se puede ordenar arrastrando).
+    var sec: String? = nil
     var id: String { title }
 }
 
 /// Inicio Portal Cine: imagen grande de la página elegida, filas por sección y edición en vivo.
 struct HomeView: View {
     @StateObject private var store = SiteStore()
+    @StateObject private var update = UpdateCheck()
     @Environment(\.horizontalSizeClass) private var hsc
     @State private var open: Site?
     @State private var adding = false
@@ -39,6 +43,7 @@ struct HomeView: View {
     @State private var pickSec: SecRef?
     @State private var addTo = ""
     @State private var askSec: Site?
+    @State private var dragKey: String?
 
     @AppStorage("cn_lite") private var lite = false
     @AppStorage("cn_acc") private var acc = 0
@@ -70,7 +75,7 @@ struct HomeView: View {
     private var rows: [CineRow] {
         let all = items
         if !tab.isEmpty, let s = store.sections.first(where: { $0.name == tab }) {
-            return [CineRow(title: s.name, shape: s.shape, items: all.filter { $0.ex.sec == s.name }, grid: true)]
+            return [CineRow(title: s.name, shape: s.shape, items: inSec(s.name, all), grid: true, sec: s.name)]
         }
         var out: [CineRow] = []
         if let l = all.first(where: { $0.key == last }) {
@@ -82,15 +87,21 @@ struct HomeView: View {
         if showFavs && !favs.isEmpty {
             out.append(CineRow(title: "Favoritos", sub: "\(favs.count) apps", shape: 1, items: favs))
         }
+        var placed = Set<String>()
         for s in store.sections {
-            let its = all.filter { $0.ex.sec == s.name }
-            if !its.isEmpty { out.append(CineRow(title: s.name, shape: s.shape, items: its)) }
+            let its = inSec(s.name, all)
+            its.forEach { placed.insert($0.key) }
+            if !its.isEmpty { out.append(CineRow(title: s.name, shape: s.shape, items: its, sec: s.name)) }
         }
-        let names = Set(store.sections.map(\.name))
-        let rest = all.filter { !names.contains($0.ex.sec) && !(showFavs && store.isFav($0.site)) }
+        let rest = all.filter { !placed.contains($0.key) && !(showFavs && store.isFav($0.site)) }
         if !rest.isEmpty { out.append(CineRow(title: store.sections.isEmpty ? "Todas las apps" : "Más apps", shape: 1, items: rest)) }
         if showTools { out.append(CineRow(title: "Herramientas", shape: 2, items: [], tools: true)) }
         return out
+    }
+
+    /// Las tarjetas de una sección, en el orden de esa sección.
+    private func inSec(_ name: String, _ all: [CineItem]) -> [CineItem] {
+        store.memberKeys(name).compactMap { key in all.first { $0.key == key } }
     }
 
     var body: some View {
@@ -112,6 +123,8 @@ struct HomeView: View {
         }
         .background(Cine.paper(lite).ignoresSafeArea())
         .ignoresSafeArea(edges: .top)
+        .overlay(alignment: .bottom) { UpdateBanner(check: update, lite: lite, accent: accent) }
+        .onAppear { update.check() }
         .tint(accent)
         .preferredColorScheme(lite ? .light : .dark)
         .fullScreenCover(isPresented: $iptv) { IptvScreen() }
@@ -128,7 +141,7 @@ struct HomeView: View {
         }
         .confirmationDialog(askSec.map { "¿En qué sección va \($0.name)?" } ?? "", isPresented: Binding(get: { askSec != nil }, set: { if !$0 { askSec = nil } }), titleVisibility: .visible) {
             ForEach(store.sections) { sec in
-                Button(sec.name) { if let s = askSec { store.setExtra(s) { $0.sec = sec.name } }; askSec = nil }
+                Button(sec.name) { if let s = askSec { store.add(s, to: sec.name) }; askSec = nil }
             }
             Button("Sin sección") { askSec = nil }
         }
@@ -183,7 +196,8 @@ struct HomeView: View {
     }
 
     @ViewBuilder private func heroInfo(_ it: CineItem) -> some View {
-        Text(it.ex.sec.isEmpty ? (it.key == last ? "SEGUIR VIENDO" : "DESTACADO") : it.ex.sec.uppercased())
+        let secs = store.secs(of: it.site)
+        Text(secs.isEmpty ? (it.key == last ? "SEGUIR VIENDO" : "DESTACADO") : secs.joined(separator: " · ").uppercased())
             .font(.caption.weight(.semibold)).kerning(1.2)
             .foregroundColor(.black.opacity(0.85))
             .padding(.horizontal, 9).padding(.vertical, 4)
@@ -273,15 +287,15 @@ struct HomeView: View {
                     let sz = Cine.size(r.shape, scale: scale, pad: pad)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: sz.width, maximum: sz.width), spacing: 10, alignment: .leading)],
                               alignment: .leading, spacing: 14) {
-                        ForEach(r.items) { it in card(it, shape: it.ex.shape >= 0 ? it.ex.shape : r.shape) }
+                        ForEach(r.items) { it in sortable(card(it, shape: it.ex.shape >= 0 ? it.ex.shape : r.shape, row: r.sec), it, r.sec) }
                         // En la pestaña de una sección: elegir qué páginas van ahí (ya creadas o nuevas).
-                        tool("plus", r.items.isEmpty ? "Agregar páginas a esta sección" : "Agregar páginas") { pickSec = SecRef(id: r.title) }
+                        tool("plus", r.items.isEmpty ? "Agregar páginas a esta sección" : "Agregar u ordenar páginas") { pickSec = SecRef(id: r.title) }
                     }
                     .padding(.horizontal, 16)
                 } else {
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(alignment: .bottom, spacing: 10) {
-                            ForEach(r.items) { it in card(it, shape: it.ex.shape >= 0 && !it.resume ? it.ex.shape : r.shape) }
+                            ForEach(r.items) { it in sortable(card(it, shape: it.ex.shape >= 0 && !it.resume ? it.ex.shape : r.shape, row: r.sec), it, r.sec) }
                         }
                         .padding(.horizontal, 16)
                     }
@@ -291,7 +305,21 @@ struct HomeView: View {
         }
     }
 
-    private func card(_ it: CineItem, shape: Int) -> some View {
+    /// En las filas de una sección: mantener apretada una tarjeta y arrastrarla sobre otra la deja en ese lugar.
+    @ViewBuilder private func sortable<V: View>(_ v: V, _ it: CineItem, _ sec: String?) -> some View {
+        if let sec = sec {
+            v.onDrag {
+                store.snapshot()
+                dragKey = it.key
+                return NSItemProvider(object: it.key as NSString)
+            }
+            .onDrop(of: [.text], delegate: CardDrop(target: it.key, sec: sec, dragKey: $dragKey, store: store))
+        } else {
+            v
+        }
+    }
+
+    private func card(_ it: CineItem, shape: Int, row: String? = nil) -> some View {
         let sz = Cine.size(shape, scale: scale, pad: pad)
         let showName = it.resume || (it.ex.lbl && (it.ex.img.isEmpty || shape != 0))
         let shapeR = RoundedRectangle(cornerRadius: CGFloat(rad), style: .continuous)
@@ -325,14 +353,26 @@ struct HomeView: View {
             Button { withAnimation { heroKey = it.key } } label: { Label("Mostrar arriba", systemImage: "rectangle.topthird.inset.filled") }
             Button { edit(it.key) } label: { Label("Editar tarjeta", systemImage: "slider.horizontal.3") }
             if !it.resume && !store.sections.isEmpty {
+                let mine = store.secs(of: it.site)
                 Menu {
+                    // Cada toque pone o saca la página de esa sección: puede quedar en varias.
                     ForEach(store.sections) { sec in
-                        Button { store.snapshot(); store.setExtra(it.site) { $0.sec = sec.name } } label: {
-                            if it.ex.sec == sec.name { Label(sec.name, systemImage: "checkmark") } else { Text(sec.name) }
+                        Button { store.snapshot(); store.toggle(it.site, in: sec.name) } label: {
+                            if mine.contains(sec.name) { Label(sec.name, systemImage: "checkmark") } else { Text(sec.name) }
                         }
                     }
-                    Button("Sin sección") { store.snapshot(); store.setExtra(it.site) { $0.sec = "" } }
-                } label: { Label(it.ex.sec.isEmpty ? "Poner en una sección" : "Cambiar de sección", systemImage: "square.grid.2x2") }
+                } label: { Label(mine.isEmpty ? "Poner en secciones" : "Secciones (\(mine.joined(separator: ", ")))", systemImage: "square.grid.2x2") }
+            }
+            if let sec = row, !it.resume {
+                let l = store.memberKeys(sec)
+                if let i = l.firstIndex(of: it.key) {
+                    if i > 0 {
+                        Button { store.snapshot(); store.moveInSec(sec, key: it.key, before: l[i - 1]) } label: { Label("Mover antes en «\(sec)»", systemImage: "arrow.left") }
+                    }
+                    if i < l.count - 1 {
+                        Button { store.snapshot(); store.moveInSec(sec, key: it.key, before: i + 2 < l.count ? l[i + 2] : nil) } label: { Label("Mover después en «\(sec)»", systemImage: "arrow.right") }
+                    }
+                }
             }
             if !it.isIptv {
                 Button(role: .destructive) {
@@ -376,8 +416,8 @@ struct HomeView: View {
         let s = store.add(name: name, url: url)
         name = ""; url = ""; addTo = ""
         guard let s = s else { return }
-        if !sec.isEmpty { store.setExtra(s) { $0.sec = sec } }
-        else if !store.sections.isEmpty && store.extra(s).sec.isEmpty {
+        if !sec.isEmpty { store.add(s, to: sec) }
+        else if !store.sections.isEmpty && store.secs(of: s).isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { askSec = s }
         }
     }
@@ -387,6 +427,26 @@ struct HomeView: View {
         store.snapshot()
         editing = true
     }
+}
+
+/// Al soltar una tarjeta sobre otra de la misma sección, la arrastrada queda en ese lugar.
+struct CardDrop: DropDelegate {
+    let target: String
+    let sec: String
+    @Binding var dragKey: String?
+    let store: SiteStore
+
+    func dropEntered(info: DropInfo) {
+        guard let from = dragKey, from != target else { return }
+        let l = store.memberKeys(sec)
+        guard let i = l.firstIndex(of: from), let j = l.firstIndex(of: target) else { return }
+        withAnimation(.easeOut(duration: 0.2)) {
+            // Hacia adelante queda después de la tarjeta de destino; hacia atrás, antes.
+            store.moveInSec(sec, key: from, before: i < j ? (j + 1 < l.count ? l[j + 1] : nil) : target)
+        }
+    }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    func performDrop(info: DropInfo) -> Bool { dragKey = nil; return true }
 }
 
 /// Tarjeta que se achica un poco al tocarla.

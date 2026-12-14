@@ -42,6 +42,17 @@ function cineItems() {
   return all;
 }
 function secList(all) { const names = secs.map(s => s.name); all.forEach(x => { if (x.sec && !names.includes(x.sec)) { names.push(x.sec); secs.push({ name: x.sec, shape: 1 }); } }); return secs; }
+// Páginas de una sección, en su orden: una página puede estar en varias secciones. Una sección sin "items" (guardada por
+// una versión de antes) tiene las páginas que la nombran en "sec".
+function members(s, all) { if (Array.isArray(s.items)) { const m = new Map(all.map(x => [x.key, x])); return s.items.map(k => m.get(k)).filter(Boolean); } return all.filter(x => x.sec === s.name); }
+function secsOf(key, all) { return secs.filter(s => members(s, all).some(x => x.key === key)).map(s => s.name); }
+function fixItems(all) { secs.forEach(s => { if (!Array.isArray(s.items)) s.items = all.filter(x => x.sec === s.name).map(x => x.key); }); }
+// "sec" de cada página queda como su primera sección: la leen los aparatos que todavía no se actualizan.
+function syncSec() { const all = cineItems(); all.forEach(it => { const f = secs.find(s => Array.isArray(s.items) && s.items.includes(it.key)); const v = f ? f.name : undefined; if ((it.sec || undefined) !== v) applyField(it, 'sec', v); }); }
+// Cambia las páginas de una sección (sin guardar ni redibujar). keys en el orden en que se ven.
+function setMembers(name, keys) { fixItems(cineItems()); let s = secs.find(x => x.name === name); if (!s) { s = { name, shape: 1, items: [] }; secs.push(s); } s.items = [...new Set(keys)]; syncSec(); }
+function addToSec(name, key, at) { fixItems(cineItems()); const s = secs.find(x => x.name === name); const l = s ? s.items.filter(k => k !== key) : []; l.splice(at === undefined || at < 0 ? l.length : at, 0, key); setMembers(name, l); }
+function delFromSec(name, key) { fixItems(cineItems()); const s = secs.find(x => x.name === name); if (s) setMembers(name, s.items.filter(k => k !== key)); }
 function openItem(it) { if (it.url === FAV_IPTV) window.portal.openIptv(owner); else openSite(it.url, it.name, sites[it.idx] && sites[it.idx].color); }
 // Guarda en la lista compartida (dueño) sin avisos; las imágenes que no son enlaces quedan solo en este aparato.
 let saveT = 0;
@@ -60,13 +71,15 @@ function shareSave() {
 // El servidor nuevo devuelve "sections"; ahí lo compartido manda y se borra la copia local del dueño.
 window.cineLoaded = j => {
   if (Array.isArray(j.sections)) {
-    secs = j.sections.filter(s => s && typeof s.name === 'string').map(s => ({ name: s.name.slice(0, 40), shape: Number.isInteger(s.shape) ? s.shape : 1 }));
+    secs = j.sections.filter(s => s && typeof s.name === 'string').map(s => { const o = { name: s.name.slice(0, 40), shape: Number.isInteger(s.shape) ? s.shape : 1 }; if (Array.isArray(s.items)) o.items = s.items.filter(k => typeof k === 'string'); return o; });
     if (j.iptv && typeof j.iptv === 'object') iptvX = { ...iptvX, ...j.iptv };
     // El servidor ya guarda estos datos: lo compartido manda y se suelta la copia local que coincide.
     if (owner) Object.keys(cxs).forEach(k => { const s = k === FAV_IPTV ? iptvX : sites.find(x => favKey(x.url) === k); FIELDS.forEach(f => { if (s && f in cxs[k] && JSON.stringify(s[f] ?? null) === JSON.stringify(cxs[k][f])) delete cxs[k][f]; }); if (!Object.keys(cxs[k]).length) delete cxs[k]; });
     saveLocal();
   }
 };
+// Si la lista llegó antes de que cargara este archivo, se aplica ahora.
+if (window.lastLoad) try { window.cineLoaded(window.lastLoad); } catch {}
 function setField(it, f, v) { snap(); applyField(it, f, v); shareSave(); cineRender(); }
 // Cambia un dato de una tarjeta sin guardar ni redibujar (para cambiar varias de una vez).
 function applyField(it, f, v) {
@@ -138,11 +151,12 @@ function cineRender() {
   if (!tab) {
     const fv = all.filter(x => x.fav).sort((a, b) => favs.indexOf(a.key) - favs.indexOf(b.key));
     if (flag('cn_favs', true) && fv.length) rows.push({ title: 'Favoritos', sub: fv.length + (fv.length === 1 ? ' app' : ' apps'), kind: 'fav', items: fv, def: 1 });
-    list.forEach(s => { const its = all.filter(x => x.sec === s.name); if (its.length || ed) rows.push({ title: s.name, kind: 'sec', sec: s.name, items: its, def: s.shape }); });
-    const rest = all.filter(x => !x.sec || !list.some(s => s.name === x.sec));
+    const inAny = new Set();
+    list.forEach(s => { const its = members(s, all); its.forEach(x => inAny.add(x.key)); if (its.length || ed) rows.push({ title: s.name, kind: 'sec', sec: s.name, items: its, def: s.shape }); });
+    const rest = all.filter(x => !inAny.has(x.key));
     if (rest.length) rows.push({ title: list.length ? 'Más apps' : 'Todas las apps', kind: 'rest', items: rest, def: 1 });
   } else {
-    const s = list.find(x => x.name === tab); rows.push({ title: tab, kind: 'sec', sec: tab, items: all.filter(x => x.sec === tab), def: s ? s.shape : 1, wrap: true });
+    const s = list.find(x => x.name === tab); rows.push({ title: tab, kind: 'sec', sec: tab, items: s ? members(s, all) : [], def: s ? s.shape : 1, wrap: true });
   }
   if (flag('cn_tools', true) && !tab) rows.push({ title: 'Herramientas', kind: 'tools', items: [], def: 2 });
   // héroe: la tarjeta elegida, o lo último que abriste
@@ -209,9 +223,11 @@ function card(it, shape, r, ri, ci2) {
   c.onclick = () => { if (ed) { if (moving) { moving = false; } selKey = it.key; locate(c); ptab = 'card'; cineRender(); } else openItem(it); };
   c.onmouseenter = () => { if (!ed) locate(c, false); };
   c.oncontextmenu = e => { e.preventDefault(); selKey = it.key; cineEdit('card'); };
-  if (ed && r.kind !== 'tools') {
+  // Arrastrar para ordenar (también fuera del modo edición): en favoritos, en cada sección y en «Más apps».
+  if (r.kind !== 'tools') {
     c.draggable = true;
-    c.ondragstart = e => { e.dataTransfer.setData('text/plain', it.key + '|' + r.kind + '|' + (r.sec || '')); };
+    c.ondragstart = e => { e.dataTransfer.setData('text/plain', it.key + '|' + r.kind + '|' + (r.sec || '')); e.dataTransfer.effectAllowed = 'move'; c.classList.add('dragging'); };
+    c.ondragend = () => c.classList.remove('dragging');
     c.ondragover = e => { e.preventDefault(); c.classList.add('drop'); };
     c.ondragleave = () => c.classList.remove('drop');
     c.ondrop = e => { e.preventDefault(); c.classList.remove('drop'); const [k, kind, sec2] = e.dataTransfer.getData('text/plain').split('|'); dropOn(k, kind, sec2, it, r); };
@@ -242,9 +258,10 @@ function showHero(it, isLast) {
   if (heroKey !== bg) { heroKey = bg; const nx = layerA ? a : b, pv = layerA ? b : a; nx.style.background = bg; nx.classList.add('on'); pv.classList.remove('on'); layerA = !layerA; }
   const hn = $('#hn'); if (!hn) return;
   hn.textContent = it.name;
-  const chipTxt = ed ? 'Tarjeta elegida' : isLast ? '<i></i>Seguir viendo' : it.url === FAV_IPTV ? '<i></i>TV en vivo' : it.sec ? esc(it.sec) : it.fav ? 'Favorito' : '';
+  const ss = secsOf(it.key, cineItems());
+  const chipTxt = ed ? 'Tarjeta elegida' : isLast ? '<i></i>Seguir viendo' : it.url === FAV_IPTV ? '<i></i>TV en vivo' : ss.length ? esc(ss[0]) : it.fav ? 'Favorito' : '';
   $('#hc').innerHTML = chipTxt; $('#hc').style.visibility = chipTxt ? '' : 'hidden';
-  $('#hm').innerHTML = `<span>${esc(it.host)}</span>${it.sec ? `<b></b><span>${esc(it.sec)}</span>` : ''}${it.fav ? '<b></b><span class="fv">★ Favorito</span>' : ''}`;
+  $('#hm').innerHTML = `<span>${esc(it.host)}</span>${ss.map(n => `<b></b><span>${esc(n)}</span>`).join('')}${it.fav ? '<b></b><span class="fv">★ Favorito</span>' : ''}`;
   $('#hd').textContent = it.desc || '';
   const ha = $('#ha'); ha.innerHTML = '';
   const hb = (cls, html, fn) => { const x = document.createElement('button'); x.className = 'hb ' + cls; x.innerHTML = html; x.onclick = fn; ha.appendChild(x); };
@@ -253,24 +270,35 @@ function showHero(it, isLast) {
   hb('', ci('split') + 'Dividir pantalla', openSplitDialog);
   if (!ed) hb('', ci('pen') + 'Editar', () => { selKey = it.key; cineEdit('card'); });
 }
-// Soltar una tarjeta arrastrada sobre otra: cambia el orden (o la sección si era otra fila).
+// Pone k en el lugar de target: si venía de antes queda justo después, si venía de después queda justo antes.
+function placeAt(list, k, target) { const from = list.indexOf(k), l = list.filter(x => x !== k); let ti = l.indexOf(target); if (ti < 0) ti = l.length; else if (from >= 0 && from < list.indexOf(target)) ti++; l.splice(ti, 0, k); return l; }
+function saveFavs() { try { localStorage.setItem('favs', JSON.stringify(favs)); } catch {} pushFavs(); }
+// Soltar una tarjeta arrastrada sobre otra: cambia el orden de esa fila. Si venía de otra sección, se pasa a esta.
 function dropOn(k, kind, sec2, target, r) {
   if (k === target.key) return;
   const all = cineItems(), it = all.find(x => x.key === k); if (!it) return;
   snap();
-  if (r.kind === 'fav') { if (!favs.includes(k)) favs.push(k); const f = favs.filter(x => x !== k); f.splice(f.indexOf(target.key), 0, k); favs = f; try { localStorage.setItem('favs', JSON.stringify(favs)); } catch {} pushFavs(); }
-  else {
-    if (r.kind === 'sec' && it.sec !== r.sec) { undo.pop(); setField(it, 'sec', r.sec); snap(); }
-    if (it.idx >= 0 && target.idx >= 0) { const s = sites.splice(it.idx, 1)[0]; const ti = sites.indexOf(sites.find(x => favKey(x.url) === target.key)); sites.splice(ti, 0, s); }
+  if (r.kind === 'fav') { if (!favs.includes(k)) favs.push(k); favs = placeAt(favs, k, target.key); saveFavs(); }
+  else if (r.kind === 'sec') {
+    const s = secs.find(x => x.name === r.sec); fixItems(all);
+    let l = s ? s.items.slice() : []; if (!l.includes(k)) l.push(k);
+    if (kind === 'sec' && sec2 && sec2 !== r.sec) delFromSec(sec2, k);
+    setMembers(r.sec, placeAt(l, k, target.key)); shareSave();
+    if (kind === 'sec' && sec2 && sec2 !== r.sec) toast(`${it.name} pasó de ${sec2} a ${r.sec}`);
+  } else {
+    if (kind === 'sec' && sec2) delFromSec(sec2, k);
+    if (it.idx >= 0 && target.idx >= 0) { const keys = placeAt(sites.map(x => favKey(x.url)), k, target.key), m = new Map(sites.map(x => [favKey(x.url), x])); sites = keys.map(x => m.get(x)); }
     shareSave();
   }
   selKey = k; cineRender();
 }
+// Mover la tarjeta elegida un lugar (teclado, control o botones del panel), dentro de su fila.
 function moveSel(d) {
   const line = grid[kr]; if (!line || !line[kc] || !line[kc].it) return;
   const o = line[kc], n = line[kc + d]; if (!n || !n.it) return;
   const a = o.it, b = n.it; snap();
-  if (o.row.kind === 'fav') { const i = favs.indexOf(a.key), j = favs.indexOf(b.key); if (i >= 0 && j >= 0) { favs[i] = b.key; favs[j] = a.key; try { localStorage.setItem('favs', JSON.stringify(favs)); } catch {} pushFavs(); } }
+  if (o.row.kind === 'fav') { const i = favs.indexOf(a.key), j = favs.indexOf(b.key); if (i >= 0 && j >= 0) { favs[i] = b.key; favs[j] = a.key; saveFavs(); } }
+  else if (o.row.kind === 'sec') { fixItems(cineItems()); const s = secs.find(x => x.name === o.row.sec); if (!s) { undo.pop(); return; } const l = s.items.slice(), i = l.indexOf(a.key), j = l.indexOf(b.key); if (i < 0 || j < 0) { undo.pop(); return; } l[i] = b.key; l[j] = a.key; setMembers(s.name, l); shareSave(); }
   else if (a.idx >= 0 && b.idx >= 0) { const t2 = sites[a.idx]; sites[a.idx] = sites[b.idx]; sites[b.idx] = t2; shareSave(); }
   else { undo.pop(); return; }
   kc += d; cineRender();
@@ -367,9 +395,14 @@ function pCard(bd, ft) {
   lbl(c1, 'Nombre'); const nm = h('input', 'fld'); nm.value = it.name; nm.maxLength = 60; c1.appendChild(nm);
   nm.onchange = () => { const v = nm.value.trim(); if (!v || it.idx < 0) { nm.value = it.name; return; } if (!owner) { toast('Para cambiar el nombre necesitas tu código de dueño'); nm.value = it.name; return; } snap(); sites[it.idx].name = v; shareSave(); cineRender(); };
   if (it.idx < 0) nm.disabled = true;
-  lbl(c2, 'Sección'); const se = h('select', 'fld'); c2.appendChild(se);
-  se.innerHTML = '<option value="">Sin sección</option>' + secs.map(s => `<option${s.name === it.sec ? ' selected' : ''}>${esc(s.name)}</option>`).join('') + '<option value="+">Nueva sección…</option>';
-  se.onchange = async () => { let v = se.value; if (v === '+') { v = await newSec(true); if (!v) { renderPanel2(document.querySelector('.cn')); return; } } setField(it, 'sec', v || undefined); };
+  c2.remove(); two.style.gridTemplateColumns = '1fr';
+  // Secciones: se puede marcar más de una.
+  lbl(bd, 'Secciones');
+  const mine = secsOf(it.key, cineItems()), sc = h('div', 'chips');
+  secs.forEach(x => { const on = mine.includes(x.name); const b = h('button', 'chp' + (on ? ' on' : ''), (on ? ico('check') : '') + esc(x.name)); b.setAttribute('aria-pressed', on); b.onclick = () => { snap(); if (on) delFromSec(x.name, it.key); else addToSec(x.name, it.key); shareSave(); cineRender(); }; sc.appendChild(b); });
+  const nb = h('button', 'chp add', ci('plus') + 'Nueva sección'); nb.onclick = async () => { const v = await newSec(true); if (!v) { renderPanel2(document.querySelector('.cn')); return; } snap(); addToSec(v, it.key); shareSave(); cineRender(); }; sc.appendChild(nb);
+  bd.appendChild(sc);
+  bd.appendChild(h('div', 'nt', mine.length > 1 ? 'Esta página sale en ' + mine.length + ' secciones.' : 'Una página puede estar en varias secciones a la vez.'));
   lbl(bd, 'Descripción'); const ds = h('input', 'fld'); ds.value = it.desc || ''; ds.maxLength = 140; ds.placeholder = 'Se ve debajo del nombre en la imagen grande'; ds.onchange = () => setField(it, 'desc', ds.value.trim() || undefined); bd.appendChild(ds);
   if (it.idx >= 0) {
     lbl(bd, 'Color');
@@ -388,19 +421,19 @@ function pSecs(bd, ft) {
   const l = h('div', 'slist'); bd.appendChild(l);
   secs.forEach((s, i) => {
     const r = h('div', 'srw'); const inp = h('input'); inp.value = s.name; inp.maxLength = 40;
-    inp.onchange = () => { const v = inp.value.trim(); if (!v || secs.some(x => x !== s && x.name === v)) { inp.value = s.name; return; } snap(); const old = s.name; s.name = v; sites.forEach(x => { if (x.sec === old) x.sec = v; }); Object.values(cxs).forEach(x => { if (x.sec === old) x.sec = v; }); if (iptvX.sec === old) iptvX.sec = v; if (tab === old) tab = v; shareSave(); cineRender(); };
+    inp.onchange = () => { const v = inp.value.trim(); if (!v || secs.some(x => x !== s && x.name === v)) { inp.value = s.name; return; } snap(); fixItems(cineItems()); const old = s.name; s.name = v; sites.forEach(x => { if (x.sec === old) x.sec = v; }); Object.values(cxs).forEach(x => { if (x.sec === old) x.sec = v; }); if (iptvX.sec === old) iptvX.sec = v; if (tab === old) tab = v; syncSec(); shareSave(); cineRender(); };
     r.appendChild(inp);
     const b = (ic, t, fn) => { const x = h('button', '', ci(ic)); x.title = t; x.setAttribute('aria-label', t); x.onclick = fn; r.appendChild(x); };
-    const n = cineItems().filter(x => x.sec === s.name).length;
+    const n = members(s, cineItems()).length;
     const pk = h('button', 'pk2', `${ci('grid')}<span>${n ? n + (n === 1 ? ' página' : ' páginas') : 'Elegir páginas'}</span>`); pk.title = 'Elegir qué páginas van en ' + s.name; pk.onclick = () => pickPages(s.name); r.appendChild(pk);
     b('au', 'Subir', () => { if (!i) return; snap(); secs.splice(i - 1, 0, secs.splice(i, 1)[0]); shareSave(); cineRender(); });
     b('ad', 'Bajar', () => { if (i === secs.length - 1) return; snap(); secs.splice(i + 1, 0, secs.splice(i, 1)[0]); shareSave(); cineRender(); });
-    b('trash', 'Borrar sección', async () => { if (!await ask('Borrar «' + s.name + '»', 'Las apps no se borran: pasan a «Más apps».', { ok: 'Borrar', danger: true })) return; snap(); secs.splice(i, 1); sites.forEach(x => { if (x.sec === s.name) delete x.sec; }); Object.values(cxs).forEach(x => { if (x.sec === s.name) delete x.sec; }); if (iptvX.sec === s.name) delete iptvX.sec; shareSave(); cineRender(); });
+    b('trash', 'Borrar sección', async () => { if (!await ask('Borrar «' + s.name + '»', 'Las páginas no se borran: siguen en sus otras secciones o pasan a «Más apps».', { ok: 'Borrar', danger: true })) return; snap(); fixItems(cineItems()); secs.splice(secs.indexOf(s), 1); syncSec(); shareSave(); cineRender(); });
     l.appendChild(r);
     const sg = seg(bd, SHAPES, s.shape, k => { snap(); s.shape = k; shareSave(); cineRender(); }); sg.style.margin = '-2px 0 8px';
     l.appendChild(sg);
   });
-  bd.appendChild(h('div', 'nt', secs.length ? 'Toca el botón de páginas de una sección para elegir qué páginas van ahí, ya creadas o nuevas.' : 'Todavía no hay secciones. Crea una y elige sus páginas al tiro.'));
+  bd.appendChild(h('div', 'nt', secs.length ? 'Toca el botón de páginas de una sección para elegir qué páginas van ahí y en qué orden. Una página puede estar en varias secciones.' : 'Todavía no hay secciones. Crea una y elige sus páginas al tiro.'));
   const add = pb('', ci('plus') + 'Nueva sección', async () => { const v = await newSec(); if (v) pickPages(v); });
   add.style.marginTop = '10px'; bd.appendChild(add);
   if (!owner) bd.appendChild(h('div', 'nt', 'Sin el código de dueño, las secciones quedan solo en este aparato.'));
@@ -474,61 +507,76 @@ async function newSec(quiet) {
   if (!secs.some(s => s.name === v)) { if (!quiet) snap(); secs.push({ name: v, shape: 1 }); if (!quiet) { shareSave(); cineRender(); } }
   return v;
 }
-// Lista con todas las páginas (ya creadas e IPTV): las marcadas quedan en la sección, las desmarcadas salen de ella.
+// Lista con todas las páginas (ya creadas e IPTV). Arriba van las de la sección, en su orden: se arrastran (o se mueven con
+// las flechas) para ordenarlas. Abajo, las demás: al marcarlas se suman al final. Una página puede estar en varias secciones.
 function pickPages(secName) {
-  const all = cineItems(), m = $('#modal'), was = new Set(all.filter(x => x.sec === secName).map(x => x.key)), on = new Set(was);
+  const all = cineItems(), m = $('#modal'), byKey = new Map(all.map(x => [x.key, x]));
+  const s0 = secs.find(x => x.name === secName), was = s0 ? members(s0, all).map(x => x.key) : [];
+  let on = was.slice();
   if (panelOpen) closePanel();
   m.hidden = false;
-  m.innerHTML = `<div class="dlg pkd"><h2>Páginas de «${esc(secName)}»</h2><p>Marca las páginas que van en esta sección. Una página está en una sola sección.</p>
+  m.innerHTML = `<div class="dlg pkd"><h2>Páginas de «${esc(secName)}»</h2><p>Marca las que van en esta sección y arrástralas para ordenarlas. Una página puede estar en varias secciones.</p>
     <input id="pkq" placeholder="Buscar página" autocomplete="off" spellcheck="false">
     <div class="pkl" id="pkl"></div>
     <div class="bt">${owner ? `<button class="btn" id="pkn" style="margin-right:auto">${ci('plus')}Página nueva</button>` : ''}<button class="btn" id="pkc">Cancelar</button><button class="btn primary" id="pko">Guardar</button></div></div>`;
   const l = $('#pkl');
-  const draw = () => {
-    const q = $('#pkq').value.trim().toLowerCase();
-    const list = all.filter(x => !q || x.name.toLowerCase().includes(q) || x.host.toLowerCase().includes(q));
-    // primero las que ya están en la sección, después las demás
-    list.sort((a, b) => (was.has(b.key) - was.has(a.key)));
-    l.innerHTML = list.length ? '' : '<div class="pke">No hay páginas con ese nombre.</div>';
-    list.forEach(it => {
-      const r = document.createElement('label'); r.className = 'pkr';
-      const other = it.sec && it.sec !== secName ? `<em>ahora en ${esc(it.sec)}</em>` : '';
-      r.innerHTML = `<input type="checkbox"${on.has(it.key) ? ' checked' : ''}><i style="background:${bgOf(it)}"></i><span><b>${esc(it.name)}</b><small>${esc(it.host)}</small></span>${other}`;
-      r.querySelector('input').onchange = e => { if (e.target.checked) on.add(it.key); else on.delete(it.key); count(); };
-      l.appendChild(r);
-    });
+  let dragK = '', focusK = '';
+  const others = it => secsOf(it.key, all).filter(n => n !== secName);
+  const row = (it, i) => {
+    const r = document.createElement('div'); r.className = 'pkr' + (i >= 0 ? ' in' : ''); r.dataset.k = it.key;
+    const o = others(it);
+    r.innerHTML = `${i >= 0 ? `<span class="hd" title="Arrastra para ordenar">${ci('grid')}</span><b class="n">${i + 1}</b>` : ''}<label><input type="checkbox"${i >= 0 ? ' checked' : ''}><i style="background:${bgOf(it)}"></i><span><b>${esc(it.name)}</b><small>${esc(it.host)}</small></span></label>${o.length ? `<em>también en ${esc(o.join(', '))}</em>` : ''}` +
+      (i >= 0 ? `<button class="mv" data-d="-1" title="Subir" aria-label="Subir ${esc(it.name)}"${i ? '' : ' disabled'}>${ci('au')}</button><button class="mv" data-d="1" title="Bajar" aria-label="Bajar ${esc(it.name)}"${i < on.length - 1 ? '' : ' disabled'}>${ci('ad')}</button>` : '');
+    r.querySelector('input').onchange = e => { focusK = it.key; if (e.target.checked) on.push(it.key); else on = on.filter(k => k !== it.key); draw(); };
+    r.querySelectorAll('.mv').forEach(b => b.onclick = () => { const d = +b.dataset.d, j = i + d; if (j < 0 || j >= on.length) return; [on[i], on[j]] = [on[j], on[i]]; focusK = it.key + '|' + d; draw(); });
+    if (i >= 0) {
+      r.draggable = true;
+      r.ondragstart = e => { dragK = it.key; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', it.key); r.classList.add('dragging'); };
+      r.ondragend = () => { dragK = ''; r.classList.remove('dragging'); l.querySelectorAll('.drop').forEach(x => x.classList.remove('drop')); };
+      r.ondragover = e => { if (!dragK || dragK === it.key) return; e.preventDefault(); r.classList.add('drop'); };
+      r.ondragleave = () => r.classList.remove('drop');
+      r.ondrop = e => { e.preventDefault(); if (!dragK || dragK === it.key) return; on = placeAt(on, dragK, it.key); focusK = dragK; dragK = ''; draw(); };
+    }
+    return r;
   };
-  const count = () => { const n = on.size; $('#pko').textContent = n ? `Guardar (${n})` : 'Guardar'; };
+  const draw = () => {
+    const q = $('#pkq').value.trim().toLowerCase(), hit = it => !q || it.name.toLowerCase().includes(q) || it.host.toLowerCase().includes(q);
+    l.innerHTML = '';
+    const ins = on.map(k => byKey.get(k)).filter(Boolean), outs = all.filter(x => !on.includes(x.key) && hit(x));
+    if (ins.length) { l.appendChild(h('div', 'pkh', `En esta sección <span>${ins.length}</span>`)); ins.forEach((it, i) => { if (hit(it)) l.appendChild(row(it, i)); }); }
+    if (outs.length) { l.appendChild(h('div', 'pkh', ins.length ? 'Agregar más' : 'Elige las páginas')); outs.forEach(it => l.appendChild(row(it, -1))); }
+    if (!l.querySelector('.pkr')) l.insertAdjacentHTML('beforeend', '<div class="pke">No hay páginas con ese nombre.</div>');
+    $('#pko').textContent = on.length ? `Guardar (${on.length})` : 'Guardar';
+    if (focusK) { const [k, d] = focusK.split('|'); const r = l.querySelector(`.pkr[data-k="${CSS.escape(k)}"]`); const f = r && (d ? r.querySelector(`.mv[data-d="${d}"]:not([disabled])`) || r.querySelector('input') : r.querySelector('input')); if (f) f.focus(); focusK = ''; }
+  };
   const save = () => {
-    const ch = all.filter(x => on.has(x.key) !== was.has(x.key));
     closeModal(null);
-    if (!ch.length) return;
-    snap();
-    if (!secs.some(s => s.name === secName)) secs.push({ name: secName, shape: 1 });
-    ch.forEach(x => applyField(x, 'sec', on.has(x.key) ? secName : undefined));
-    shareSave(); cineRender();
-    toast(on.size ? `«${secName}» tiene ${on.size} ${on.size === 1 ? 'página' : 'páginas'}` : `«${secName}» quedó vacía`);
+    if (JSON.stringify(on) === JSON.stringify(was)) return;
+    snap(); setMembers(secName, on); shareSave(); cineRender();
+    toast(on.length ? `«${secName}» tiene ${on.length} ${on.length === 1 ? 'página' : 'páginas'}` : `«${secName}» quedó vacía`);
   };
   $('#pkq').oninput = draw;
   $('#pkc').onclick = () => closeModal(null);
   $('#pko').onclick = save;
   if ($('#pkn')) $('#pkn').onclick = () => { closeModal(null); addSite(secName); };
   m.onmousedown = e => { if (e.target === m) closeModal(null); };
-  // flechas arriba y abajo para moverse por la lista; Escape cierra
+  // flechas arriba y abajo para moverse por la lista (izquierda y derecha llegan a los botones de orden); Escape cierra
   m.querySelector('.dlg').onkeydown = e => {
     if (e.key === 'Escape') { e.preventDefault(); closeModal(null); return; }
     if (e.key === 'Enter' && e.target.id === 'pkq') { e.preventDefault(); const f = l.querySelector('input'); if (f) f.focus(); return; }
+    const r = e.target.closest && e.target.closest('.pkr');
+    if (r && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { const f = [r.querySelector('input'), ...r.querySelectorAll('.mv:not([disabled])')], i = f.indexOf(e.target); const n = f[i + (e.key === 'ArrowRight' ? 1 : -1)]; if (n) { e.preventDefault(); n.focus(); } return; }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-    const f = [$('#pkq'), ...l.querySelectorAll('input'), ...m.querySelectorAll('.bt .btn')], i = f.indexOf(document.activeElement);
+    const f = [$('#pkq'), ...l.querySelectorAll('input'), ...m.querySelectorAll('.bt .btn')], cur = r ? r.querySelector('input') : document.activeElement, i = f.indexOf(cur);
     e.preventDefault(); const n = f[Math.max(0, Math.min(f.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]; if (n) n.focus();
   };
-  draw(); count(); $('#pkq').focus();
+  draw(); $('#pkq').focus();
 }
 // Al agregar una página nueva: en qué sección va. Devuelve el nombre, '' (sin sección) o null (cancelar).
 function chooseSec(name) {
   return new Promise(res => {
     const m = $('#modal'); m.hidden = false; modalRes = res;
-    m.innerHTML = `<div class="dlg pkd"><h2>¿En qué sección va ${esc(name)}?</h2><p>Puedes cambiarla después en Editar el inicio.</p><div class="pkl pks">
+    m.innerHTML = `<div class="dlg pkd"><h2>¿En qué sección va ${esc(name)}?</h2><p>Después puedes sumarla a más secciones en Editar el inicio.</p><div class="pkl pks">
       <button class="btn" data-s="">Sin sección</button>${secs.map(s => `<button class="btn" data-s="${esc(s.name)}">${esc(s.name)}</button>`).join('')}<button class="btn" data-s="+">${ci('plus')}Nueva sección…</button></div>
       <div class="bt"><button class="btn" id="csc">Cancelar</button></div></div>`;
     m.querySelectorAll('[data-s]').forEach(b => b.onclick = () => closeModal(b.dataset.s));

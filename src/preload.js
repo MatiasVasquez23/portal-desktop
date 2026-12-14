@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('portal', {
   setAdblock: v => ipcRenderer.invoke('set-adblock', v),
   checkUpdate: () => ipcRenderer.invoke('check-update'),
   installUpdate: () => ipcRenderer.send('install-update'),
+  getUpdate: () => ipcRenderer.invoke('get-update'),
   onUpdate: cb => on('update', cb),
   openSplit: (layout, panes) => ipcRenderer.send('open-split', layout, panes),
   pane: (a, i, v) => ipcRenderer.send('pane', a, i, v),

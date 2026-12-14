@@ -485,6 +485,7 @@ ipcMain.handle('get-adblock', () => cfg.adblock !== false);
 ipcMain.handle('set-adblock', (_e, on) => { cfg.adblock = !!on; saveCfg(); applyBlock(); return cfg.adblock; });
 ipcMain.handle('check-update', async () => { const r = await checkUpdate(true); return r; });
 ipcMain.on('install-update', () => installUpdate());
+ipcMain.handle('get-update', () => updateInfo);
 ipcMain.on('palette-request', e => { if (palette) e.sender.send('palette', palette); });
 ipcMain.on('bar-ready', () => { if (palette) barView.webContents.send('palette', palette); sendBar(); });
 
@@ -568,7 +569,7 @@ async function macCheck() {
     const fresh = path.join(dir, 'Portal.app');
     if (!fs.existsSync(fresh)) throw new Error('zip');
     macReady = { fresh, v };
-    tell({ ready: true, text: 'La versión ' + v + ' está lista.' });
+    tell({ ready: true, text: 'La versión ' + v + ' está lista. Se instala sola al cerrar Portal.' });
     if (process.env.PORTAL_TEST_UPDATE) setTimeout(installUpdate, 1500);
     return 'Hay una versión nueva: ' + v;
   } catch (e) { tell(null); return 'No pude descargar la actualización.'; }
