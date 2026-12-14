@@ -1,7 +1,7 @@
 {
   "name": "portal-desktop",
   "productName": "Portal",
-  "version": "1.8.17",
+  "version": "1.8.18",
   "description": "Portal: abre cualquier página como una app",
   "author": "Matías Vásquez Gatica",
   "main": "src/main.js",
@@ -48,7 +48,7 @@
           ]
         }
       ],
-      "icon": "build/icon.png",
+      "icon": "build/icon.icns",
       "identity": null
     },
     "win": {
@@ -60,7 +60,7 @@
           ]
         }
       ],
-      "icon": "build/icon.png"
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "oneClick": false,
